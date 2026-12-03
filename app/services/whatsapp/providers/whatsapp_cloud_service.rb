@@ -226,7 +226,7 @@ module Whatsapp
             messaging_product: 'whatsapp',
             context: whatsapp_reply_context(message),
             **build_recipient_field(phone_number),
-            text: { body: html_to_whatsapp(message.content) },
+            text: { body: html_to_whatsapp(message.content), preview_url: true },
             type: 'text'
           }.to_json
         )

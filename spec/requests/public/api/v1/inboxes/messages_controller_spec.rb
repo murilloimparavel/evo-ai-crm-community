@@ -35,13 +35,21 @@ RSpec.describe 'Public Inbound Messages API', type: :request do
   end
 
   describe 'POST import' do
-    let(:bridge_token) { 'synthetic-airbnb-bridge-token-' + ('x' * 32) }
+    let(:bridge_token) { "synthetic-airbnb-bridge-token-#{('x' * 32)}" }
+    let(:payload) do
+      {
+        content: 'reply sent outside the CRM',
+        source_id: 'stays:airbnb:stable-source-id',
+        message_type: 'outgoing',
+        external_created_at: '2026-10-14T21:25:26.000Z'
+      }
+    end
     let(:bridge_env_key) { 'STAYS_BRIDGE_AIRBNB_IMPORT_TOKEN' }
     let(:import_path) { "#{path}/import" }
     let(:bridge_headers) { { 'X-Stays-Bridge-Token' => bridge_token } }
 
     around do |example|
-      original = ENV[bridge_env_key]
+      original = ENV.fetch(bridge_env_key, nil)
       ENV[bridge_env_key] = bridge_token
       example.run
     ensure
@@ -52,16 +60,7 @@ RSpec.describe 'Public Inbound Messages API', type: :request do
       conversation.update!(custom_attributes: { stays_bridge_managed: true, stays_channel: 'airbnb' })
     end
 
-    let(:payload) do
-      {
-        content: 'reply sent outside the CRM',
-        source_id: 'stays:airbnb:stable-source-id',
-        message_type: 'outgoing',
-        external_created_at: '2026-10-14T21:25:26.000Z'
-      }
-    end
-
-    it 'persists imported direction and external timestamp and returns the message ID' do
+    it 'persists imported direction and external timestamp and returns the message ID', :aggregate_failures do
       expect do
         post import_path, params: payload, headers: bridge_headers, as: :json
       end.to change(conversation.messages, :count).by(1)
@@ -119,7 +118,8 @@ RSpec.describe 'Public Inbound Messages API', type: :request do
 
       file = fixture_file_upload('product_image.png', 'image/png')
       post import_path,
-           params: payload.merge(content: 'The guest sent an attachment.', attachment_notice: false, attachments: [file], attachment_ids: ['file-retry']),
+           params: payload.merge(content: 'The guest sent an attachment.', attachment_notice: false, attachments: [file],
+                                 attachment_ids: ['file-retry']),
            headers: bridge_headers
 
       expect(response).to have_http_status(:ok)
@@ -141,7 +141,7 @@ RSpec.describe 'Public Inbound Messages API', type: :request do
     end
 
     it 'rejects imports above the attachment count limit' do
-      uploads = Message::NUMBER_OF_PERMITTED_ATTACHMENTS.next.times.map do
+      uploads = Array.new(Message::NUMBER_OF_PERMITTED_ATTACHMENTS.next) do
         fixture_file_upload('product_image.png', 'image/png')
       end
       ids = uploads.each_index.map { |index| "stays-file-#{index}" }
@@ -169,8 +169,8 @@ RSpec.describe 'Public Inbound Messages API', type: :request do
     end
 
     it 'authenticates Booking imports with the Booking-specific token' do
-      booking_token = 'synthetic-booking-bridge-token-' + ('y' * 32)
-      original = ENV['STAYS_BRIDGE_BOOKINGCOM_IMPORT_TOKEN']
+      booking_token = "synthetic-booking-bridge-token-#{('y' * 32)}"
+      original = ENV.fetch('STAYS_BRIDGE_BOOKINGCOM_IMPORT_TOKEN', nil)
       ENV['STAYS_BRIDGE_BOOKINGCOM_IMPORT_TOKEN'] = booking_token
       conversation.update!(custom_attributes: { stays_bridge_managed: true, stays_channel: 'bookingcom' })
 

@@ -20,7 +20,11 @@ class Public::Api::V1::Inboxes::MessagesController < Public::Api::V1::InboxesCon
   # the idempotency key, so a bridge can safely reconcile a timed-out POST.
   def import
     return render json: { error: 'Conversation not found' }, status: :not_found if @conversation.nil?
-    return render_invalid_import unless valid_import_params?
+
+    unless valid_import_params?
+      return render json: { error: 'content, source_id, message_type and external_created_at are required' },
+                    status: :unprocessable_entity
+    end
 
     @message = @conversation.with_lock { persist_import_message }
     render json: serialized_import_message, status: :ok
@@ -37,11 +41,6 @@ class Public::Api::V1::Inboxes::MessagesController < Public::Api::V1::InboxesCon
   end
 
   private
-
-  def render_invalid_import
-    render json: { error: 'content, source_id, message_type and external_created_at are required' },
-           status: :unprocessable_entity
-  end
 
   def persist_import_message
     message = @conversation.messages.find_by(source_id: import_params[:source_id]) || @conversation.messages.new(import_message_params)
@@ -61,18 +60,31 @@ class Public::Api::V1::Inboxes::MessagesController < Public::Api::V1::InboxesCon
   end
 
   def validate_attachment_ids!(files, ids)
-    valid_uploads = files.all? do |file|
-      file.respond_to?(:size) && file.respond_to?(:content_type) && file.respond_to?(:original_filename)
+    raise ActionController::BadRequest, 'Invalid Stays attachment metadata' unless valid_attachment_metadata?(files, ids)
+
+    validate_attachment_count!(files)
+    validate_attachment_size!(files)
+  end
+
+  def valid_attachment_metadata?(files, ids)
+    upload_methods = %i[size content_type original_filename]
+    return false unless files.all? do |file|
+      upload_methods.all? { |method| file.respond_to?(method) }
     end
-    unless valid_uploads && files.size == ids.size && ids.none?(&:blank?) && ids.uniq.size == ids.size
-      raise ActionController::BadRequest, 'Invalid Stays attachment metadata'
-    end
-    if files.size > Message::NUMBER_OF_PERMITTED_ATTACHMENTS
-      raise ActionController::BadRequest, 'Too many Stays attachments'
-    end
-    if files.sum { |file| file.size.to_i } > STAYS_BRIDGE_MAX_ATTACHMENT_BYTES
-      raise ActionController::BadRequest, 'Stays attachments exceed maximum size'
-    end
+
+    files.size == ids.size && ids.none?(&:blank?) && ids.uniq.size == ids.size
+  end
+
+  def validate_attachment_count!(files)
+    return unless files.size > Message::NUMBER_OF_PERMITTED_ATTACHMENTS
+
+    raise ActionController::BadRequest, 'Too many Stays attachments'
+  end
+
+  def validate_attachment_size!(files)
+    return unless files.sum { |file| file.size.to_i } > STAYS_BRIDGE_MAX_ATTACHMENT_BYTES
+
+    raise ActionController::BadRequest, 'Stays attachments exceed maximum size'
   end
 
   def refresh_import_content_notice(message)
@@ -102,23 +114,16 @@ class Public::Api::V1::Inboxes::MessagesController < Public::Api::V1::InboxesCon
     end
   end
 
-  def message_finder_params
-    {
+  def message_finder
+    @message_finder ||= MessageFinder.new(
+      @conversation,
       filter_internal_messages: true,
       before: params[:before]
-    }
-  end
-
-  def message_finder
-    @message_finder ||= MessageFinder.new(@conversation, message_finder_params)
+    )
   end
 
   def message_update_params
     params.permit(submitted_values: [:name, :title, :value, { csat_survey_response: [:feedback_message, :rating] }])
-  end
-
-  def permitted_params
-    params.permit(:content, :echo_id)
   end
 
   def set_message
@@ -126,11 +131,12 @@ class Public::Api::V1::Inboxes::MessagesController < Public::Api::V1::InboxesCon
   end
 
   def message_params
+    permitted = params.permit(:content, :echo_id)
     {
       sender: @contact_inbox.contact,
-      content: permitted_params[:content],
+      content: permitted[:content],
       inbox_id: @conversation.inbox_id,
-      echo_id: permitted_params[:echo_id],
+      echo_id: permitted[:echo_id],
       message_type: :incoming
     }
   end
@@ -172,18 +178,27 @@ class Public::Api::V1::Inboxes::MessagesController < Public::Api::V1::InboxesCon
 
   def authenticate_stays_bridge!
     return render json: { error: 'Conversation not found' }, status: :not_found if @conversation.nil?
+    return if stays_bridge_authorized?
 
+    render json: { error: 'Unauthorized' }, status: :unauthorized
+  end
+
+  def stays_bridge_authorized?
     attributes = @conversation.custom_attributes || {}
     channel = attributes['stays_channel'] || attributes[:stays_channel]
     managed = attributes['stays_bridge_managed'] || attributes[:stays_bridge_managed]
-    env_key = { 'airbnb' => 'STAYS_BRIDGE_AIRBNB_IMPORT_TOKEN',
-                'bookingcom' => 'STAYS_BRIDGE_BOOKINGCOM_IMPORT_TOKEN',
-                'expedia' => 'STAYS_BRIDGE_EXPEDIA_IMPORT_TOKEN' }[channel]
+    env_key = stays_bridge_token_env_key(channel)
     expected = env_key && ENV[env_key].to_s
     provided = request.headers['X-Stays-Bridge-Token'].to_s
-    return if managed == true && expected.present? && secure_token_match?(expected, provided)
+    managed == true && expected.present? && secure_token_match?(expected, provided)
+  end
 
-    render json: { error: 'Unauthorized' }, status: :unauthorized
+  def stays_bridge_token_env_key(channel)
+    {
+      'airbnb' => 'STAYS_BRIDGE_AIRBNB_IMPORT_TOKEN',
+      'bookingcom' => 'STAYS_BRIDGE_BOOKINGCOM_IMPORT_TOKEN',
+      'expedia' => 'STAYS_BRIDGE_EXPEDIA_IMPORT_TOKEN'
+    }[channel]
   end
 
   def secure_token_match?(expected, provided)

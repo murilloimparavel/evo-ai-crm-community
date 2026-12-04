@@ -114,17 +114,30 @@ RSpec.describe 'Public Inbound Messages API', type: :request do
 
     it 'updates a prior unsupported-attachment notice when a retry imports the file' do
       notice = "The guest sent an attachment.\n\nAviso de anexo Stays: the file could not be processed."
-      post import_path, params: payload.merge(content: notice), headers: bridge_headers, as: :json
+      post import_path, params: payload.merge(content: notice, attachment_notice: true), headers: bridge_headers, as: :json
       message = conversation.messages.last
 
       file = fixture_file_upload('product_image.png', 'image/png')
       post import_path,
-           params: payload.merge(content: 'The guest sent an attachment.', attachments: [file], attachment_ids: ['file-retry']),
+           params: payload.merge(content: 'The guest sent an attachment.', attachment_notice: false, attachments: [file], attachment_ids: ['file-retry']),
            headers: bridge_headers
 
       expect(response).to have_http_status(:ok)
       expect(message.reload.content).to eq('The guest sent an attachment.')
       expect(message.attachments.count).to eq(1)
+    end
+
+    it 'does not treat a real message containing the notice phrase as bridge-generated content' do
+      original = 'Aviso de anexo Stays: this is part of the guest message.'
+      post import_path, params: payload.merge(content: original, attachment_notice: false), headers: bridge_headers, as: :json
+      message = conversation.messages.last
+
+      post import_path,
+           params: payload.merge(content: 'replayed with different content', attachment_notice: false),
+           headers: bridge_headers, as: :json
+
+      expect(response).to have_http_status(:ok)
+      expect(message.reload.content).to eq(original)
     end
 
     it 'rejects imports above the attachment count limit' do

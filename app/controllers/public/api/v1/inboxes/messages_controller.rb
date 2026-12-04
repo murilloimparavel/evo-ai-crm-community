@@ -2,7 +2,6 @@ require 'time'
 
 class Public::Api::V1::Inboxes::MessagesController < Public::Api::V1::InboxesController
   STAYS_BRIDGE_MAX_ATTACHMENT_BYTES = 90 * 1024 * 1024
-  STAYS_BRIDGE_ATTACHMENT_NOTICE = 'Aviso de anexo Stays:'
 
   before_action :authenticate_stays_bridge!, only: [:import]
   before_action :set_message, only: [:update]
@@ -77,12 +76,12 @@ class Public::Api::V1::Inboxes::MessagesController < Public::Api::V1::InboxesCon
   end
 
   def refresh_import_content_notice(message)
-    requested_content = import_params[:content].to_s
-    return if requested_content == message.content
-    return unless requested_content.include?(STAYS_BRIDGE_ATTACHMENT_NOTICE) ||
-                  message.content.to_s.include?(STAYS_BRIDGE_ATTACHMENT_NOTICE)
+    attributes = (message.content_attributes || {}).with_indifferent_access
+    return unless attributes['stays_bridge_attachment_notice'] == true
+    return if attachment_notice_requested?
 
-    message.content = requested_content
+    message.content = import_params[:content].to_s
+    message.content_attributes = attributes.except('stays_bridge_attachment_notice')
   end
 
   def attach_import_file(message, file, id, seen)
@@ -137,6 +136,9 @@ class Public::Api::V1::Inboxes::MessagesController < Public::Api::V1::InboxesCon
   end
 
   def import_message_params
+    content_attributes = { external_created_at: import_params[:external_created_at] }
+    content_attributes[:stays_bridge_attachment_notice] = true if attachment_notice_requested?
+
     {
       sender: nil,
       content: import_params[:content],
@@ -144,13 +146,17 @@ class Public::Api::V1::Inboxes::MessagesController < Public::Api::V1::InboxesCon
       message_type: import_params[:message_type],
       source_id: import_params[:source_id],
       source: :imported,
-      content_attributes: { external_created_at: import_params[:external_created_at] },
+      content_attributes: content_attributes,
       created_at: parsed_external_created_at
     }
   end
 
   def import_params
-    @import_params ||= params.permit(:content, :source_id, :message_type, :external_created_at)
+    @import_params ||= params.permit(:content, :source_id, :message_type, :external_created_at, :attachment_notice)
+  end
+
+  def attachment_notice_requested?
+    ActiveModel::Type::Boolean.new.cast(import_params[:attachment_notice])
   end
 
   def valid_import_params?

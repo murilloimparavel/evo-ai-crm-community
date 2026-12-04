@@ -1,6 +1,9 @@
 require 'time'
 
 class Public::Api::V1::Inboxes::MessagesController < Public::Api::V1::InboxesController
+  STAYS_BRIDGE_MAX_ATTACHMENT_BYTES = 90 * 1024 * 1024
+  STAYS_BRIDGE_ATTACHMENT_NOTICE = 'Aviso de anexo Stays:'
+
   before_action :authenticate_stays_bridge!, only: [:import]
   before_action :set_message, only: [:update]
 
@@ -43,6 +46,7 @@ class Public::Api::V1::Inboxes::MessagesController < Public::Api::V1::InboxesCon
 
   def persist_import_message
     message = @conversation.messages.find_by(source_id: import_params[:source_id]) || @conversation.messages.new(import_message_params)
+    refresh_import_content_notice(message)
     import_attachments(message)
     message.save! if message.new_record? || message.changed? || message.attachments.any?(&:new_record?)
     message
@@ -58,9 +62,27 @@ class Public::Api::V1::Inboxes::MessagesController < Public::Api::V1::InboxesCon
   end
 
   def validate_attachment_ids!(files, ids)
-    return if files.size == ids.size && ids.none?(&:blank?) && ids.uniq.size == ids.size
+    valid_uploads = files.all? do |file|
+      file.respond_to?(:size) && file.respond_to?(:content_type) && file.respond_to?(:original_filename)
+    end
+    unless valid_uploads && files.size == ids.size && ids.none?(&:blank?) && ids.uniq.size == ids.size
+      raise ActionController::BadRequest, 'Invalid Stays attachment metadata'
+    end
+    if files.size > Message::NUMBER_OF_PERMITTED_ATTACHMENTS
+      raise ActionController::BadRequest, 'Too many Stays attachments'
+    end
+    if files.sum { |file| file.size.to_i } > STAYS_BRIDGE_MAX_ATTACHMENT_BYTES
+      raise ActionController::BadRequest, 'Stays attachments exceed maximum size'
+    end
+  end
 
-    raise ActionController::BadRequest, 'attachment IDs required'
+  def refresh_import_content_notice(message)
+    requested_content = import_params[:content].to_s
+    return if requested_content == message.content
+    return unless requested_content.include?(STAYS_BRIDGE_ATTACHMENT_NOTICE) ||
+                  message.content.to_s.include?(STAYS_BRIDGE_ATTACHMENT_NOTICE)
+
+    message.content = requested_content
   end
 
   def attach_import_file(message, file, id, seen)

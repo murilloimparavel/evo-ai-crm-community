@@ -112,6 +112,33 @@ RSpec.describe 'Public Inbound Messages API', type: :request do
       expect(conversation.messages.last.attachments.count).to eq(1)
     end
 
+    it 'updates a prior unsupported-attachment notice when a retry imports the file' do
+      notice = "The guest sent an attachment.\n\nAviso de anexo Stays: the file could not be processed."
+      post import_path, params: payload.merge(content: notice), headers: bridge_headers, as: :json
+      message = conversation.messages.last
+
+      file = fixture_file_upload('product_image.png', 'image/png')
+      post import_path,
+           params: payload.merge(content: 'The guest sent an attachment.', attachments: [file], attachment_ids: ['file-retry']),
+           headers: bridge_headers
+
+      expect(response).to have_http_status(:ok)
+      expect(message.reload.content).to eq('The guest sent an attachment.')
+      expect(message.attachments.count).to eq(1)
+    end
+
+    it 'rejects imports above the attachment count limit' do
+      uploads = Message::NUMBER_OF_PERMITTED_ATTACHMENTS.next.times.map do
+        fixture_file_upload('product_image.png', 'image/png')
+      end
+      ids = uploads.each_index.map { |index| "stays-file-#{index}" }
+
+      post import_path, params: payload.merge(attachments: uploads, attachment_ids: ids), headers: bridge_headers
+
+      expect(response).to have_http_status(:bad_request)
+      expect(conversation.messages).to be_empty
+    end
+
     it 'rejects unsupported message directions and missing source IDs' do
       post import_path, params: payload.merge(message_type: 'activity'), headers: bridge_headers, as: :json
       expect(response).to have_http_status(:unprocessable_entity)
@@ -126,6 +153,22 @@ RSpec.describe 'Public Inbound Messages API', type: :request do
 
       post import_path, params: payload, headers: { 'X-Stays-Bridge-Token' => 'invalid-token' }, as: :json
       expect(response).to have_http_status(:unauthorized)
+    end
+
+    it 'authenticates Booking imports with the Booking-specific token' do
+      booking_token = 'synthetic-booking-bridge-token-' + ('y' * 32)
+      original = ENV['STAYS_BRIDGE_BOOKINGCOM_IMPORT_TOKEN']
+      ENV['STAYS_BRIDGE_BOOKINGCOM_IMPORT_TOKEN'] = booking_token
+      conversation.update!(custom_attributes: { stays_bridge_managed: true, stays_channel: 'bookingcom' })
+
+      post import_path, params: payload, headers: bridge_headers, as: :json
+      expect(response).to have_http_status(:unauthorized)
+
+      post import_path, params: payload, headers: { 'X-Stays-Bridge-Token' => booking_token }, as: :json
+      expect(response).to have_http_status(:ok)
+      expect(conversation.messages.last.source_id).to eq(payload[:source_id])
+    ensure
+      original.nil? ? ENV.delete('STAYS_BRIDGE_BOOKINGCOM_IMPORT_TOKEN') : ENV['STAYS_BRIDGE_BOOKINGCOM_IMPORT_TOKEN'] = original
     end
 
     it 'rejects an invalid external timestamp' do

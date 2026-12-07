@@ -277,13 +277,13 @@ class Api::V1::PipelinesController < Api::V1::BaseController
                             pipeline_stages: [],
                             pipeline_items: [
                               :pipeline_stage,
-                              :contact,
+                              { contact: { avatar_attachment: :blob } },
                               :tasks,
                               conversation: [
-                                :contact,
-                                :assignee,
+                                { contact: { avatar_attachment: :blob } },
+                                { assignee: { avatar_attachment: :blob } },
                                 :team,
-                                :inbox
+                                { inbox: { avatar_attachment: :blob } }
                               ]
                             ]
                           )

@@ -67,7 +67,7 @@ module PipelineItemSerializer
                 include_services_info: false, include_labels: false,
                 labels_by_title: nil, labels_by_id: nil, task_counts_by_item: nil,
                 stage_movement_times: nil, conversation_unread_counts: nil,
-                last_non_activity_messages: nil)
+                last_non_activity_messages: nil, last_incoming_message_times: nil)
     is_orphaned = if pipeline_item.conversation_id.present?
                     !pipeline_item.conversation.present?
                   elsif pipeline_item.contact_id.present?
@@ -105,7 +105,9 @@ module PipelineItemSerializer
         labels_by_title: labels_by_title,
         labels_by_id: labels_by_id,
         unread_counts: conversation_unread_counts,
-        last_non_activity_messages: last_non_activity_messages
+        last_non_activity_messages: last_non_activity_messages,
+        last_incoming_message_at: last_incoming_message_times&.[](pipeline_item.conversation_id),
+        last_incoming_message_loaded: !last_incoming_message_times.nil?
       )
       result[:conversation]['uuid'] = pipeline_item.conversation.uuid
       if pipeline_item.conversation.association(:contact).loaded? && pipeline_item.conversation.contact

@@ -61,6 +61,25 @@ RSpec.describe 'Pipeline visibility authorization', type: :request do
         expect(response).to have_http_status(:ok)
       end
 
+      it 'loads lead avatars in batches when rendering a board' do
+        5.times do |index|
+          lead = Contact.create!(name: "Lead #{index}")
+          private_pipeline.pipeline_items.create!(pipeline_stage: stage, contact: lead, entered_at: Time.current)
+        end
+        queries = 0
+        subscriber = ActiveSupport::Notifications.subscribe('sql.active_record') do |_name, _start, _finish, _id, payload|
+          queries += 1 if payload[:sql].include?('active_storage_attachments') && !payload[:cached]
+        end
+
+        get "/api/v1/pipelines/#{private_pipeline.id}", as: :json
+
+        expect(response).to have_http_status(:ok)
+        expect(response.parsed_body.dig('data', 'stages').first.fetch('items').size).to eq(5)
+        expect(queries).to be <= 3
+      ensure
+        ActiveSupport::Notifications.unsubscribe(subscriber) if subscriber
+      end
+
       it 'allows stats' do
         get "/api/v1/pipelines/#{private_pipeline.id}/stats", as: :json
         expect(response).to have_http_status(:ok)

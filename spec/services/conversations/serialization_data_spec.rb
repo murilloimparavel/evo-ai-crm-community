@@ -38,13 +38,14 @@ RSpec.describe Conversations::SerializationData do
       Message.create!(inbox: inbox, conversation: conversation, message_type: :outgoing,
                       content: 'outgoing', created_at: 1.hour.ago)
       id = conversation.id
+      expected_time = latest.reload.created_at
       queries = 0
       subscriber = ActiveSupport::Notifications.subscribe('sql.active_record') do |_name, _start, _finish, _id, payload|
         queries += 1 if payload[:sql].include?('messages') && !payload[:cached]
       end
 
       expect(described_class.last_incoming_message_times_for([id, SecureRandom.uuid]))
-        .to eq(id => latest.created_at)
+        .to eq(id => expected_time)
       expect(queries).to eq(1)
     ensure
       ActiveSupport::Notifications.unsubscribe(subscriber) if subscriber

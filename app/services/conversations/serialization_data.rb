@@ -35,6 +35,13 @@ module Conversations
 
     module_function
 
+    def last_incoming_message_times_for(conversation_ids)
+      return {} if conversation_ids.blank?
+
+      Message.incoming.reorder(nil).where(conversation_id: conversation_ids)
+             .group(:conversation_id).maximum(:created_at)
+    end
+
     def unread_counts_for(conversation_ids)
       return {} if conversation_ids.blank?
 

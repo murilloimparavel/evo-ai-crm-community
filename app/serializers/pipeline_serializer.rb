@@ -71,6 +71,7 @@ module PipelineSerializer
         conversation_ids = active_items.filter_map(&:conversation_id)
         conversation_unread_counts = Conversations::SerializationData.unread_counts_for(conversation_ids)
         last_non_activity_messages = Conversations::SerializationData.last_non_activity_messages_for(conversation_ids)
+        last_incoming_message_times = Conversations::SerializationData.last_incoming_message_times_for(conversation_ids)
 
         serialized_items = active_items.map do |item|
           PipelineItemSerializer.serialize(
@@ -84,7 +85,8 @@ module PipelineSerializer
             task_counts_by_item: item_task_counts,
             stage_movement_times: item_stage_movement_times,
             conversation_unread_counts: conversation_unread_counts,
-            last_non_activity_messages: last_non_activity_messages
+            last_non_activity_messages: last_non_activity_messages,
+            last_incoming_message_times: last_incoming_message_times
           )
         end
 

@@ -29,6 +29,29 @@ RSpec.describe Conversations::SerializationData do
     end
   end
 
+  describe '.last_incoming_message_times_for' do
+    it 'returns the latest incoming timestamp in one query, ignoring outgoing messages' do
+      Message.create!(inbox: inbox, conversation: conversation, message_type: :incoming,
+                      content: 'older', created_at: 3.hours.ago)
+      latest = Message.create!(inbox: inbox, conversation: conversation, message_type: :incoming,
+                               content: 'latest', created_at: 2.hours.ago)
+      Message.create!(inbox: inbox, conversation: conversation, message_type: :outgoing,
+                      content: 'outgoing', created_at: 1.hour.ago)
+      id = conversation.id
+      expected_time = latest.reload.created_at
+      queries = 0
+      subscriber = ActiveSupport::Notifications.subscribe('sql.active_record') do |_name, _start, _finish, _id, payload|
+        queries += 1 if payload[:sql].include?('messages') && !payload[:cached]
+      end
+
+      expect(described_class.last_incoming_message_times_for([id, SecureRandom.uuid]))
+        .to eq(id => expected_time)
+      expect(queries).to eq(1)
+    ensure
+      ActiveSupport::Notifications.unsubscribe(subscriber) if subscriber
+    end
+  end
+
   describe '.last_non_activity_messages_for' do
     it 'returns the latest non-activity message and preloads its sender and attachments' do
       Message.create!(inbox: inbox, conversation: conversation, message_type: :incoming,
@@ -51,5 +74,6 @@ RSpec.describe Conversations::SerializationData do
 
     expect(described_class.unread_counts_for([])).to eq({})
     expect(described_class.last_non_activity_messages_for([])).to eq({})
+    expect(described_class.last_incoming_message_times_for([])).to eq({})
   end
 end

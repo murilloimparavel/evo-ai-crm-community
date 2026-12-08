@@ -38,6 +38,14 @@ RSpec.describe Ai::JevClient do
     expect(call_client[:ok]).to be(true)
   end
 
+  it 'accepts OpenRouter billing metadata while retaining the authoritative cost' do
+    response['usage'].merge!('is_byok' => false,
+                             'cost_details' => { 'upstream_inference_cost' => 0.000005,
+                                                 'upstream_inference_prompt_cost' => 0.000005,
+                                                 'upstream_inference_completions_cost' => 0.0 })
+    expect(call_client).to include(ok: true, cost_known: true, cost_usd: 0.000005)
+  end
+
   it 'does not treat token counts as known billing without provider cost' do
     response['usage'].delete('cost')
     expect(call_client).to include(ok: false, reason: 'invalid_provider_schema', usage_known: true, input_tokens: 100, cost_known: false,

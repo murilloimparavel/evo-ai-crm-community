@@ -251,9 +251,7 @@ class Api::V1::ContactsController < Api::V1::BaseController
   rescue ActiveRecord::RecordInvalid => e
     raise unless e.record.equal?(@contact)
 
-    fields = %i[email identifier phone_number tax_id].select do |field|
-      @contact.errors.details[field].any? { |error| error[:error] == :taken }
-    end
+    fields = duplicate_validation_fields
     raise if fields.empty?
 
     render_duplicate_contact_error(fields)
@@ -406,23 +404,40 @@ class Api::V1::ContactsController < Api::V1::BaseController
   private
 
   def render_duplicate_contact_error(fields)
-    matches = []
-    if Current.service_authenticated == true || can_perform_action?('contacts', 'read')
-      fields.each do |field|
-        value = @contact.public_send(field)
-        scope = if field == :phone_number
-                  variants = Whatsapp::PhoneNumberNormalizer.search_variants(value).map { |v| v.start_with?('+') ? v : "+#{v}" }
-                  Contact.where(phone_number: variants)
-                elsif field == :email
-                  Contact.where('LOWER(email) = ?', value.downcase)
-                else
-                  Contact.where(field => value)
-                end
-        scope.each { |contact| matches << { id: contact.id, name: contact.name, field: field } }
-      end
-    end
+    matches = readable_contact_matches(fields)
     error_response(ApiErrorCodes::RESOURCE_ALREADY_EXISTS, 'Contact already exists',
                    details: { fields: fields, contacts: matches }, status: :unprocessable_entity)
+  end
+
+  def duplicate_validation_fields
+    %i[email identifier phone_number tax_id].select do |field|
+      @contact.errors.details[field].any? { |error| error[:error] == :taken }
+    end
+  end
+
+  def readable_contact_matches(fields)
+    return [] unless Current.service_authenticated == true || can_perform_action?('contacts', 'read')
+
+    fields.flat_map { |field| contacts_matching_duplicate_field(field) }
+  end
+
+  def contacts_matching_duplicate_field(field)
+    value = @contact.public_send(field)
+    duplicate_contact_scope(field, value).map do |contact|
+      { id: contact.id, name: contact.name, field: field }
+    end
+  end
+
+  def duplicate_contact_scope(field, value)
+    case field
+    when :phone_number
+      variants = Whatsapp::PhoneNumberNormalizer.search_variants(value).map { |variant| variant.start_with?('+') ? variant : "+#{variant}" }
+      Contact.where(phone_number: variants)
+    when :email
+      Contact.where('LOWER(email) = ?', value.downcase)
+    else
+      Contact.where(field => value)
+    end
   end
 
   # Cache key for contacts count, varies by query parameters that affect listable contacts

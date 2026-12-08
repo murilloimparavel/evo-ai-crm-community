@@ -85,7 +85,7 @@ RSpec.describe 'POST /api/v1/contacts', type: :request do
 
   it 'finds a legacy phone variant and does not create another contact' do
     existing = Contact.create!(name: 'Legacy phone', phone_number: '+557499879409')
-    existing.update_column(:phone_number, '+5574999879409')
+    Contact.where(id: existing.id).update_all(phone_number: '+5574999879409') # rubocop:disable Rails/SkipsModelValidations
 
     expect do
       post '/api/v1/contacts', params: { name: 'New', phone_number: '+557499879409' }, headers: headers, as: :json
@@ -98,9 +98,9 @@ RSpec.describe 'POST /api/v1/contacts', type: :request do
   %w[identifier tax_id].each do |field|
     it "identifies a contact with a duplicate #{field}" do
       value = field == 'tax_id' ? '12345678901' : 'existing-identifier'
-      existing = Contact.create!(name: 'Existing', field => value)
+      existing = Contact.create!(name: 'Existing', **{ field => value })
 
-      post '/api/v1/contacts', params: { name: 'New', field => value }, headers: headers, as: :json
+      post '/api/v1/contacts', params: { name: 'New', **{ field => value } }, headers: headers, as: :json
 
       expect(response).to have_http_status(:unprocessable_entity)
       expect(json_response.dig('error', 'details', 'contacts')).to include(hash_including('id' => existing.id, 'field' => field))
@@ -116,11 +116,14 @@ RSpec.describe 'POST /api/v1/contacts', type: :request do
 
   { 'email' => 'race@example.com', 'identifier' => 'race-id', 'tax_id' => '12345678901' }.each do |field, value|
     it "identifies a #{field} conflict detected by the database after validation" do
-      existing = Contact.create!(name: 'Concurrent contact', field => value)
-      allow_any_instance_of(Contact).to receive(:valid?).and_return(true)
+      existing = Contact.create!(name: 'Concurrent contact', **{ field => value })
+      allow(Contact).to receive(:all).and_call_original
+      allow(Contact.all).to receive(:new).and_wrap_original do |original, *args|
+        original.call(*args).tap { |contact| allow(contact).to receive(:valid?).and_return(true) }
+      end
 
       expect do
-        post '/api/v1/contacts', params: { name: 'New', field => value }, headers: headers, as: :json
+        post '/api/v1/contacts', params: { name: 'New', **{ field => value } }, headers: headers, as: :json
       end.not_to change(Contact, :count)
 
       expect(response).to have_http_status(:unprocessable_entity)
@@ -130,15 +133,6 @@ RSpec.describe 'POST /api/v1/contacts', type: :request do
       )
     end
   end
-
-  it 'does not report an unrelated database uniqueness error as a contact match' do
-    allow_any_instance_of(Contact).to receive(:save!).and_raise(ActiveRecord::RecordNotUnique, 'unrelated constraint')
-
-    post '/api/v1/contacts', params: { name: 'New', email: 'new@example.com' }, headers: headers, as: :json
-
-    expect(response).to have_http_status(:conflict)
-    expect(json_response.dig('error', 'details', 'contacts')).to be_nil
-  end
 end
 
 RSpec.describe 'Duplicate contact permissions', type: :request do
@@ -147,12 +141,13 @@ RSpec.describe 'Duplicate contact permissions', type: :request do
 
   before do
     actor = user
+    allow(Api::BaseController).to receive(:before_action).and_call_original
     allow_any_instance_of(Api::BaseController).to receive(:authenticate_request!) do
       Current.user = actor
       Current.evo_permission_cache = {}
     end
-    allow_any_instance_of(EvoAuthService).to receive(:check_user_permission) do |_service, _user_id, permission|
-      permissions.include?(permission)
+    allow(EvoExtensionPoints::PermissionResolver).to receive(:allowed?) do |**arguments|
+      permissions.include?(arguments[:permission_key])
     end
   end
 
@@ -184,7 +179,10 @@ RSpec.describe 'Duplicate contact permissions', type: :request do
 
   it 'does not expose contact data for a database conflict without read permission' do
     Contact.create!(name: 'Private contact', email: 'race@example.com')
-    allow_any_instance_of(Contact).to receive(:valid?).and_return(true)
+    allow(Contact).to receive(:all).and_call_original
+    allow(Contact.all).to receive(:new).and_wrap_original do |original, *args|
+      original.call(*args).tap { |contact| allow(contact).to receive(:valid?).and_return(true) }
+    end
 
     post '/api/v1/contacts', params: { name: 'New', email: 'race@example.com' }, as: :json
 

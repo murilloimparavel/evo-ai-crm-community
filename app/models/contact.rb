@@ -284,7 +284,7 @@ class Contact < ApplicationRecord # rubocop:disable Metrics/ClassLength
     return unless existing
 
     contact_desc = existing.name.presence || existing.phone_number
-    errors.add(:phone_number, "já está cadastrado para o contato #{contact_desc} (#{existing.phone_number})")
+    errors.add(:phone_number, :taken, message: "já está cadastrado para o contato #{contact_desc} (#{existing.phone_number})")
   end
 
   def email_format

@@ -142,7 +142,7 @@ RSpec.describe 'Duplicate contact permissions', type: :request do
   before do
     actor = user
     allow(Api::BaseController).to receive(:before_action).and_call_original
-    allow_any_instance_of(Api::BaseController).to receive(:authenticate_request!) do
+    allow_any_instance_of(Api::BaseController).to receive(:authenticate_request!) do # rubocop:disable RSpec/AnyInstance
       Current.user = actor
       Current.evo_permission_cache = {}
     end

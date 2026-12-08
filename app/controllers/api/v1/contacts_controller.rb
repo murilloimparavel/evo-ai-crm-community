@@ -256,15 +256,7 @@ class Api::V1::ContactsController < Api::V1::BaseController
 
     render_duplicate_contact_error(fields)
   rescue ActiveRecord::RecordNotUnique => e
-    constraint = e.cause.result&.error_field(PG::Result::PG_DIAG_CONSTRAINT_NAME) if e.cause.is_a?(PG::UniqueViolation)
-    field = {
-      'uniq_email_per_account_contact' => :email,
-      'uniq_identifier_per_account_contact' => :identifier,
-      'index_contacts_on_tax_id' => :tax_id
-    }[constraint]
-    raise unless field && @contact && @contact.public_send(field).present?
-
-    render_duplicate_contact_error([field])
+    render_database_duplicate_contact_error(e)
   end
 
   def update
@@ -413,6 +405,24 @@ class Api::V1::ContactsController < Api::V1::BaseController
     %i[email identifier phone_number tax_id].select do |field|
       @contact.errors.details[field].any? { |error| error[:error] == :taken }
     end
+  end
+
+  def render_database_duplicate_contact_error(error)
+    field = duplicate_field_for_constraint(error)
+    raise unless field && @contact && @contact.public_send(field).present?
+
+    render_duplicate_contact_error([field])
+  end
+
+  def duplicate_field_for_constraint(error)
+    return unless error.cause.is_a?(PG::UniqueViolation)
+
+    constraint = error.cause.result&.error_field(PG::Result::PG_DIAG_CONSTRAINT_NAME)
+    {
+      'uniq_email_per_account_contact' => :email,
+      'uniq_identifier_per_account_contact' => :identifier,
+      'index_contacts_on_tax_id' => :tax_id
+    }[constraint]
   end
 
   def readable_contact_matches(fields)

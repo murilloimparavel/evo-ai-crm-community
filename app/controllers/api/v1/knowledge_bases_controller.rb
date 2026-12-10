@@ -1,11 +1,19 @@
 class Api::V1::KnowledgeBasesController < Api::V1::BaseController
   require_permissions({ index: 'ai_knowledge.read', show: 'ai_knowledge.read', create: 'ai_knowledge.create',
-                        update: 'ai_knowledge.update', archive: 'ai_knowledge.publish', test_retrieval: 'ai_knowledge.read' })
+                        update: 'ai_knowledge.update', archive: 'ai_knowledge.publish', test_retrieval: 'ai_knowledge.read',
+                        ingest_source: 'ai_knowledge.create', sources: 'ai_knowledge.read' })
   before_action :ensure_user!
-  before_action :find_base!, only: %i[show update archive test_retrieval]
+  before_action :find_base!, only: %i[show update archive test_retrieval ingest_source sources]
 
   def index
-    render json: { data: scope.order(:name).map { |base| representation(base) } }
+    bases = scope.order(:name).to_a
+    base_ids = bases.map(&:id)
+    entry_counts = KnowledgeEntry.where(account_scope: current_scope, knowledge_base_id: base_ids).group(:knowledge_base_id).count
+    published_counts = KnowledgeEntry.published.where(account_scope: current_scope, knowledge_base_id: base_ids).group(:knowledge_base_id).count
+    data = bases.map do |base|
+      representation(base, entries_count: entry_counts.fetch(base.id, 0), published_count: published_counts.fetch(base.id, 0))
+    end
+    render json: { data: data }
   end
 
   def show
@@ -43,6 +51,39 @@ class Api::V1::KnowledgeBasesController < Api::V1::BaseController
 
     entries = KnowledgeEntry.search_published(query, limit: 5).where(account_scope: current_scope, knowledge_base_id: @base.id)
     render json: { data: entries.map { |entry| { id: entry.id, title: entry.title, excerpt: entry.body.first(2000), source: entry.source } } }
+  end
+
+  def sources
+    page = params[:page].to_i
+    page = 1 if page < 1
+    per_page = params[:per_page].to_i
+    per_page = 50 if per_page < 1
+    per_page = [per_page, 100].min
+
+    sources = imported_entries
+    total_count = sources.count
+    data = sources.offset((page - 1) * per_page).limit(per_page)
+                   .select(:id, :ingestion_name, :ingestion_type, :status, :created_at, :updated_at)
+                   .map { |entry| source_representation(entry) }
+    render json: { data: data, meta: { page: page, per_page: per_page, total_count: total_count } }
+  end
+
+  def ingest_source
+    return render json: { error: 'base_archived' }, status: :unprocessable_entity unless @base.status == 'active'
+
+    upload = params[:file]
+    return render json: { error: 'file_required' }, status: :unprocessable_entity unless valid_ingestion_upload?(upload)
+
+    extension = File.extname(upload.original_filename).downcase
+    ingestion_type = extension.delete('.')
+    content = extract_ingestion_content(upload, extension)
+    filename = File.basename(upload.original_filename).first(180)
+    digest = Digest::SHA256.hexdigest(content)
+    entry, created = persist_imported_entry(content, filename, ingestion_type, digest)
+    render json: { data: entry.attributes.slice('id', 'title', 'content_type', 'tags', 'source', 'status', 'knowledge_base_id') },
+           status: created ? :created : :ok
+  rescue Knowledge::DocxIngestor::Error, Knowledge::PdfIngestion::Error => e
+    render json: { error: e.code }, status: e.status
   end
 
   def archive
@@ -86,11 +127,54 @@ class Api::V1::KnowledgeBasesController < Api::V1::BaseController
     params.require(:knowledge_base).permit(:name, :description, :lock_version)
   end
 
-  def representation(base)
+  def representation(base, entries_count: nil, published_count: nil)
     base.attributes.slice('id', 'name', 'description', 'status', 'legacy_default', 'lock_version', 'created_at', 'updated_at').merge(
-      'entries_count' => base.knowledge_entries.count, 'published_count' => base.knowledge_entries.published.count,
+      'entries_count' => entries_count || base.knowledge_entries.count,
+      'published_count' => published_count || base.knowledge_entries.published.count,
       'can_archive' => Current.user&.administrator? && !base.legacy_default? && base.status == 'active',
-      'can_publish_entries' => Current.user&.administrator? && base.legacy_default? && base.status == 'active'
+      'can_publish_entries' => can_publish_entries?(base)
     )
+  end
+
+  def imported_entries
+    @base.knowledge_entries.where(ingestion_type: %w[docx pdf]).order(created_at: :desc, id: :desc)
+  end
+
+  def source_representation(entry)
+    { id: entry.id, name: entry.ingestion_name, status: entry.status, created_at: entry.created_at, updated_at: entry.updated_at,
+      source_type: entry.ingestion_type, knowledge_base_id: @base.id }
+  end
+
+  def extract_ingestion_content(upload, extension)
+    case extension
+    when '.docx' then Knowledge::DocxIngestor.call(upload)
+    when '.pdf' then Knowledge::PdfIngestion.extract(upload)
+    else raise Knowledge::DocxIngestor::Error.new('unsupported_document', :unprocessable_entity)
+    end
+  end
+
+  def persist_imported_entry(content, filename, ingestion_type, digest)
+    @base.with_lock do
+      raise Knowledge::DocxIngestor::Error.new('base_archived', :unprocessable_entity) unless @base.status == 'active'
+
+      existing = KnowledgeEntry.find_by(account_scope: current_scope, knowledge_base_id: @base.id,
+                                        ingestion_type: ingestion_type, ingestion_digest: digest)
+      return [existing, false] if existing
+
+      entry = KnowledgeEntry.create!(account_scope: current_scope, knowledge_base: @base,
+                                     title: filename.sub(/\.[^.]+\z/, '').presence || 'Documento',
+                                     body: content, content_type: 'company', source: filename, status: 'draft',
+                                     ingestion_type: ingestion_type, ingestion_name: filename, ingestion_digest: digest,
+                                     created_by_id: Current.user.id, updated_by_id: Current.user.id)
+      [entry, true]
+    end
+  end
+
+  def valid_ingestion_upload?(upload)
+    upload.respond_to?(:read) && upload.respond_to?(:original_filename)
+  end
+
+  def can_publish_entries?(base)
+    Current.user&.administrator? && has_user_permission?(Current.user.id, 'ai_knowledge.publish') && base.status == 'active'
   end
 end

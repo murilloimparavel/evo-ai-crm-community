@@ -15,6 +15,7 @@ RSpec.describe KnowledgeRuntime::GrantIssuer do
   let(:bot) { instance_double(AgentBot, id: bot_id, outgoing_url: "https://processor.example/api/v1/a2a/#{root_id}", bot_config: { 'agent_id' => root_id }) }
   let(:assignment) { instance_double(AgentBotInbox, agent_bot_id: bot_id) }
   let(:relation) { double }
+  let(:binding_relation) { double }
   let(:resolver) { instance_double(AgentBots::SessionSyncAgentResolver, call: root_id) }
   let(:arguments) { { conversation_id: conversation_id, message_id: message_id, bot_id: bot_id } }
 
@@ -42,6 +43,12 @@ RSpec.describe KnowledgeRuntime::GrantIssuer do
     allow(relation).to receive(:to_a).and_return([assignment])
     allow(AgentBot).to receive(:find_by).with(id: bot_id).and_return(bot)
     allow(AgentBots::SessionSyncAgentResolver).to receive(:new).and_return(resolver)
+    allow(KnowledgeAgentBinding).to receive(:joins).with(:knowledge_base).and_return(binding_relation)
+    allow(binding_relation).to receive(:where).with(
+      account_scope: 'account-1', external_agent_id: root_id, enabled: true,
+      knowledge_bases: { account_scope: 'account-1', status: 'active' }
+    ).and_return(binding_relation)
+    allow(binding_relation).to receive(:exists?).and_return(true)
   end
 
   it 'signs an event-bound, short-lived, single-scope grant' do
@@ -52,12 +59,34 @@ RSpec.describe KnowledgeRuntime::GrantIssuer do
     expect(claims).to include('account_scope' => 'account-1', 'conversation_id' => conversation_id, 'inbox_id' => inbox_id,
                               'bot_id' => bot_id, 'root_agent_id' => root_id, 'event_id' => message_id, 'contact_id' => contact_id)
     expect(claims['exp'] - claims['iat']).to eq(60)
+    expect(claims['knowledge_enabled']).to be(true)
     expect { JWT.decode(token, OpenSSL::PKey::RSA.generate(2048).public_key, true, algorithm: 'RS256') }
       .to raise_error(JWT::VerificationError)
     expect { JWT.decode(token, key.public_key, true, algorithm: 'RS256', aud: 'other', verify_aud: true) }
       .to raise_error(JWT::InvalidAudError)
     expired = JWT.encode(claims.merge('exp' => Time.now.to_i - 1), key, 'RS256', kid: 'key-1')
     expect { JWT.decode(expired, key.public_key, true, algorithm: 'RS256') }.to raise_error(JWT::ExpiredSignature)
+  end
+
+  it 'signs knowledge as disabled when the root has no active binding in its account' do
+    allow(binding_relation).to receive(:exists?).and_return(false)
+
+    token = described_class.issue(**arguments)
+    claims, = JWT.decode(token, key.public_key, true, algorithm: 'RS256')
+
+    expect(claims['knowledge_enabled']).to be(false)
+  end
+
+  it 'refreshes knowledge availability from bindings for each new dispatch grant' do
+    allow(binding_relation).to receive(:exists?).and_return(true, false)
+
+    enabled_token = described_class.issue(**arguments)
+    disabled_token = described_class.issue(**arguments)
+    enabled_claims, = JWT.decode(enabled_token, key.public_key, true, algorithm: 'RS256')
+    disabled_claims, = JWT.decode(disabled_token, key.public_key, true, algorithm: 'RS256')
+
+    expect(enabled_claims['knowledge_enabled']).to be(true)
+    expect(disabled_claims['knowledge_enabled']).to be(false)
   end
 
   it 'denies conversations without a verified contact identity' do

@@ -56,11 +56,31 @@ class Webhooks::BotRuntimeController < ActionController::API
                                                        content_type: content_type,
                                                        content_attributes: select_attributes(content_type), media: media)
     end
-    return create_reply.call if params[:knowledge_provenance].blank?
+    if params[:knowledge_provenance].blank?
+      raise KnowledgeRuntime::ResponseProvenance::Denied if provenance_required?(bot)
+
+      return create_reply.call
+    end
 
     validate_provenance_postback!(media, content_type)
     KnowledgeRuntime::ResponseProvenance.record!(token: params[:knowledge_provenance], content: content,
                                                  conversation: conversation, bot: bot, &create_reply)
+  end
+
+  def provenance_required?(bot)
+    return false unless ENV['KNOWLEDGE_RESPONSE_PROVENANCE_REQUIRED'] == 'true'
+
+    roots = ENV['KNOWLEDGE_RESPONSE_PROVENANCE_REQUIRED_ROOT_IDS']
+    return true if roots.nil?
+
+    ids = roots.split(',', -1).map { |id| id.strip.downcase }
+    raise KnowledgeRuntime::ResponseProvenance::Denied if ids.empty? || ids.length > 100 || ids.uniq.length != ids.length ||
+                                                          ids.any? { |id| !id.match?(KnowledgeRuntime::BindingSet::UUID) }
+
+    root = AgentBots::SessionSyncAgentResolver.new(bot).call
+    raise KnowledgeRuntime::ResponseProvenance::Denied unless root.is_a?(String) && root.match?(KnowledgeRuntime::BindingSet::UUID)
+
+    ids.include?(root.downcase)
   end
 
   def validate_provenance_postback!(media, content_type)

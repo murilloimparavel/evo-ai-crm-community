@@ -125,6 +125,14 @@ RSpec.describe 'Signed response provenance' do
     expect { deliver(proof, body) }.to raise_error(KnowledgeRuntime::ResponseProvenance::Denied)
   end
 
+  it 'rejects a new delivery when access to a cited source is revoked' do
+    token = proof
+    KnowledgeRuntime::BindingSet.replace!(account_scope: 'community', agent_id: root_id, base_ids: [],
+                                          expected_revision: 1, user_id: SecureRandom.uuid)
+    expect { deliver(token, body) }.to raise_error(KnowledgeRuntime::ResponseProvenance::Denied)
+    expect(conversation.messages.where(content: body)).to be_empty
+  end
+
   it 'allows late delivery without reuse authority, deduplicates retries, and rejects proofs older than 24 hours' do
     expired = response_proof(body, iat: Time.now.to_i - 50, exp: Time.now.to_i - 1)
     delivered = deliver(expired, body)
@@ -206,6 +214,25 @@ RSpec.describe 'Signed response provenance' do
       expect(response).to have_http_status(:ok)
     end
     expect(conversation.messages.where(content: body).count).to eq(1)
+  end
+
+  it 'denies an unsigned postback for a protected agent' do
+    previous = ENV.fetch('KNOWLEDGE_RESPONSE_PROVENANCE_REQUIRED', nil)
+    previous_roots = ENV.fetch('KNOWLEDGE_RESPONSE_PROVENANCE_REQUIRED_ROOT_IDS', nil)
+    ENV['KNOWLEDGE_RESPONSE_PROVENANCE_REQUIRED'] = 'true'
+    ENV['KNOWLEDGE_RESPONSE_PROVENANCE_REQUIRED_ROOT_IDS'] = root_id
+    conversation.update!(status: :pending)
+    post "/webhooks/bot_runtime/postback/#{conversation.display_id}",
+         params: { content: body, content_type: 'text' }, headers: { 'X-Bot-Runtime-Secret' => secret }, as: :json
+    expect(response).to have_http_status(:forbidden)
+    expect(conversation.messages.where(content: body)).to be_empty
+    ENV['KNOWLEDGE_RESPONSE_PROVENANCE_REQUIRED_ROOT_IDS'] = "#{root_id},"
+    post "/webhooks/bot_runtime/postback/#{conversation.display_id}",
+         params: { content: body, content_type: 'text' }, headers: { 'X-Bot-Runtime-Secret' => secret }, as: :json
+    expect(response).to have_http_status(:forbidden)
+  ensure
+    previous.nil? ? ENV.delete('KNOWLEDGE_RESPONSE_PROVENANCE_REQUIRED') : ENV['KNOWLEDGE_RESPONSE_PROVENANCE_REQUIRED'] = previous
+    previous_roots.nil? ? ENV.delete('KNOWLEDGE_RESPONSE_PROVENANCE_REQUIRED_ROOT_IDS') : ENV['KNOWLEDGE_RESPONSE_PROVENANCE_REQUIRED_ROOT_IDS'] = previous_roots
   end
 
   def cleanup

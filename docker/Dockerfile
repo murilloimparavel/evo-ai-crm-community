@@ -136,6 +136,7 @@ RUN apk upgrade --no-cache && apk add --no-cache \
   vips \
   dos2unix \
   ffmpeg \
+  poppler-utils \
   && gem install bundler -v "${BUNDLER_VERSION}"
 
 COPY --from=node /usr/local/bin/node /usr/local/bin/

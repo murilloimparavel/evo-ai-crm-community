@@ -177,6 +177,8 @@ Rails.application.routes.draw do
         member do
           post :archive
           post :test_retrieval
+          post :ingest_source
+          get :sources
         end
       end
 
@@ -240,6 +242,7 @@ Rails.application.routes.draw do
       resources :agents, only: [:index, :create, :update, :destroy], controller: 'agents' do
         post :bulk_create, on: :collection
         resource :knowledge_bases, only: [:show, :update], controller: 'knowledge_agent_bindings'
+        post 'knowledge_bases/test_retrieval', to: 'knowledge_agent_bindings#test_retrieval'
       end
 
       resources :agent_bots, only: [:index, :create, :show, :update, :destroy], controller: 'agent_bots' do

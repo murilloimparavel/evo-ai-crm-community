@@ -11,6 +11,8 @@ class KnowledgeRuntimeRetrievalController < ActionController::API
     return head :unauthorized unless authorized_processor?
 
     grant = KnowledgeRuntime::CustomerHistory.verified_claims(request.headers['X-Knowledge-Grant'].to_s)
+    raise KnowledgeRuntime::CustomerHistory::Denied unless grant['knowledge_enabled'] == true
+
     proof = verify_executor_proof!(grant)
     payload = parse_payload!
 

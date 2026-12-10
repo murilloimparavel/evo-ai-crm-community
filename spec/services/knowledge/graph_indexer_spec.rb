@@ -38,7 +38,73 @@ RSpec.describe Knowledge::GraphIndexer do
 
     entry.update!(body: 'Blue Pool is cold.')
     expect(Knowledge::GraphDigest.call(entry.reload)).not_to eq(digest)
-    expect(Knowledge::GraphDigest::VERSION).to eq('knowledge-graph-v1')
+    expect(Knowledge::GraphDigest::VERSION).to eq('knowledge-graph-v2')
+  end
+
+  it 'changes the digest and queues a paginated reindex when a base profile changes' do
+    entry_id = entry.id
+    base.update!(knowledge_graph_provider: 'openai', knowledge_graph_model: 'model-a')
+    first_digest = Knowledge::GraphDigest.call(KnowledgeEntry.find(entry_id))
+    expect(first_digest).to be_present
+
+    expect do
+      base.update!(knowledge_graph_model: 'model-b')
+    end.to have_enqueued_job(Knowledge::GraphBaseReindexJob).with(
+      base.id, hash_including(provider: 'openai', model: 'model-b')
+    )
+
+    expect(Knowledge::GraphDigest.call(KnowledgeEntry.find(entry_id))).not_to eq(first_digest)
+  end
+
+  it 'computes inherited profile identity without reading credentials or global configuration' do
+    ClimateControl.modify(
+      'KNOWLEDGE_GRAPH_LLM_BASE_URL' => '',
+      'KNOWLEDGE_GRAPH_LLM_MODEL' => '',
+      'KNOWLEDGE_GRAPH_LLM_API_KEY' => '',
+      'KNOWLEDGE_GRAPH_PROFILE_REVISION' => 'installation-profile-test'
+    ) do
+      expect(Ai::CredentialResolver).not_to receive(:resolve)
+      expect(Ai::CredentialResolver).not_to receive(:resolve_endpoint)
+      expect(GlobalConfigService).not_to receive(:load)
+
+      expect(Knowledge::GraphExtractor.profile_identity(entry)).to eq(
+        provider: 'inherited', model: 'inherited', revision: 'installation-profile-test'
+      )
+    end
+  end
+
+  it 'rejects an extraction if the selected provider changes before persistence' do
+    base.update!(knowledge_graph_provider: 'openai', knowledge_graph_model: 'model-a')
+    allow(Knowledge::GraphExtractor).to receive(:call) do
+      KnowledgeBase.find(base.id).update!(knowledge_graph_model: 'model-b')
+      [{ subject: 'Blue Pool', predicate: 'has_property', object: 'heated', evidence: 'Blue Pool is heated.' }]
+    end
+
+    expect(described_class.call(entry.id)).to eq(:stale)
+    expect(entry.reload.knowledge_graph_facts).to be_empty
+    expect(entry.graph_index_digest).to be_nil
+  end
+
+  it 'stops an older base reindex campaign after the selection changes' do
+    base.update!(knowledge_graph_provider: 'openai', knowledge_graph_model: 'model-a')
+    old_profile = Knowledge::GraphExtractor.profile_identity(base)
+    base.update!(knowledge_graph_model: 'model-b')
+
+    expect(Knowledge::GraphIndexJob).not_to receive(:perform_later)
+    result = Knowledge::GraphBaseReindexJob.perform_now(base.id, old_profile)
+    expect(result).to eq(:stale)
+  end
+
+  it 'reindexes a base activated after its archived profile changed' do
+    base.update!(knowledge_graph_provider: 'openai', knowledge_graph_model: 'model-a')
+    base.update!(status: 'archived')
+    base.update!(knowledge_graph_model: 'model-b')
+
+    expect do
+      base.update!(status: 'active')
+    end.to have_enqueued_job(Knowledge::GraphBaseReindexJob).with(
+      base.id, hash_including(provider: 'openai', model: 'model-b')
+    )
   end
 
   it 'records an empty extraction as indexed and does not repeat it' do

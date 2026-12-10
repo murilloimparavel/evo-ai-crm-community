@@ -36,6 +36,8 @@ module KnowledgeRuntime
                                                  'knowledge_entries.graph_index_digest AS retrieval_index_digest, ' \
                                                  'knowledge_bases.name AS retrieval_base_name, ' \
                                                  'knowledge_bases.lock_version AS retrieval_base_version, ' \
+                                                 'knowledge_bases.knowledge_graph_provider AS retrieval_graph_provider, ' \
+                                                 'knowledge_bases.knowledge_graph_model AS retrieval_graph_model, ' \
                                                  "#{both_endpoint_match} AS retrieval_both_endpoint_match, " \
                                                  "#{specificity} AS retrieval_entity_specificity"))
                                 .where(knowledge_entries: { account_scope: account_scope, status: 'published',
@@ -68,7 +70,8 @@ module KnowledgeRuntime
                                                'graph_candidates.retrieval_entity_specificity DESC, ' \
                                                'graph_candidates.retrieval_updated_at DESC'))
       end
-      candidates.limit(source_limit).filter_map { |fact| build_result(fact, entities) }
+      profile_cache = {}
+      candidates.limit(source_limit).filter_map { |fact| build_result(fact, entities, profile_cache) }
     end
 
     def self.entity_candidates(query)
@@ -80,7 +83,7 @@ module KnowledgeRuntime
     end
     private_class_method :entity_candidates
 
-    def self.build_result(fact, entities)
+    def self.build_result(fact, entities, profile_cache)
       entry = KnowledgeEntry.instantiate(
         'id' => fact.read_attribute(:retrieval_entry_id),
         'account_scope' => fact.read_attribute(:retrieval_account_scope),
@@ -93,7 +96,13 @@ module KnowledgeRuntime
         'updated_at' => fact.read_attribute(:retrieval_updated_at),
         'graph_index_digest' => fact.read_attribute(:retrieval_index_digest)
       )
-      current_digest = Knowledge::GraphDigest.call(entry)
+      profile_key = [fact.read_attribute(:retrieval_graph_provider), fact.read_attribute(:retrieval_graph_model)]
+      profile = profile_cache[profile_key] ||= begin
+        projected_base = KnowledgeBase.instantiate('knowledge_graph_provider' => profile_key[0],
+                                                   'knowledge_graph_model' => profile_key[1])
+        Knowledge::GraphExtractor.profile_identity(projected_base)
+      end
+      current_digest = Knowledge::GraphDigest.call(entry, profile: profile)
       return unless fact.source_digest == current_digest && entry.graph_index_digest == current_digest
 
       body_excerpt = entry.body.to_s.first(MAX_BODY)

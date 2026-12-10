@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require 'cgi'
+
 class EvoAiCoreService
   include HTTParty
 
@@ -226,6 +228,14 @@ class EvoAiCoreService
 
     def get_api_key(key_id, request_headers = nil)
       url = "/api/v1/agents/apikeys/#{key_id}"
+      response = get(url, {
+        headers: build_headers(request_headers)
+      })
+      handle_response(response)
+    end
+
+    def list_api_key_models(key_id, request_headers = nil)
+      url = "/api/v1/agents/apikeys/#{CGI.escape(key_id.to_s)}/models"
       response = get(url, {
         headers: build_headers(request_headers)
       })

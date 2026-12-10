@@ -47,7 +47,7 @@ class KnowledgeEntry < ApplicationRecord
 
   def enqueue_graph_index
     return unless Knowledge::GraphIndexer.enabled?
-    return if (saved_changes.keys & GRAPH_INDEX_FIELDS).empty?
+    return unless saved_changes.keys.intersect?(GRAPH_INDEX_FIELDS)
     return unless status == 'published' || saved_changes.dig('status', 0) == 'published'
 
     Knowledge::GraphIndexJob.perform_later(id)

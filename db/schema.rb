@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[7.1].define(version: 2026_12_10_140000) do
+ActiveRecord::Schema[7.1].define(version: 2026_12_10_160000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_stat_statements"
   enable_extension "pg_trgm"
@@ -922,8 +922,11 @@ ActiveRecord::Schema[7.1].define(version: 2026_12_10_140000) do
     t.uuid "updated_by_id"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.string "knowledge_graph_provider", limit: 24
+    t.string "knowledge_graph_model", limit: 200
     t.index "account_scope, lower(btrim((name)::text))", name: "idx_knowledge_bases_scope_name", unique: true
     t.index ["account_scope"], name: "idx_knowledge_default_per_scope", unique: true, where: "legacy_default"
+    t.check_constraint "knowledge_graph_provider IS NULL AND knowledge_graph_model IS NULL OR knowledge_graph_provider IS NOT NULL AND (knowledge_graph_provider::text = ANY (ARRAY['openai'::character varying::text, 'openrouter'::character varying::text])) AND knowledge_graph_model IS NOT NULL AND btrim(knowledge_graph_model::text) <> ''::text", name: "knowledge_bases_graph_provider_model_pair_valid"
   end
 
   create_table "knowledge_entries", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|

@@ -22,8 +22,8 @@ class Ai::CredentialResolver
   # Returns the credential record in effect, or nil when no link in the chain
   # offers a usable one. Never raises for "nothing configured" — that is an
   # expected state.
-  def self.resolve(for_consumer:, account: nil)
-    new(consumer: for_consumer, account: account).resolve
+  def self.resolve(for_consumer:, account: nil, provider: nil)
+    new(consumer: for_consumer, account: account, provider: provider).resolve
   end
 
   # Returns the plaintext key in effect, decrypting the registry value or
@@ -36,14 +36,17 @@ class Ai::CredentialResolver
 
   # Returns the Endpoint in effect. Callers that need both halves must use this
   # rather than pairing `resolve_key` with a URL of their own.
-  def self.resolve_endpoint(for_consumer:, account: nil, legacy_hook: nil)
-    new(consumer: for_consumer, account: account, legacy_hook: legacy_hook).resolve_endpoint
+  def self.resolve_endpoint(for_consumer:, account: nil, legacy_hook: nil, provider: nil, allow_legacy_fallback: true)
+    new(consumer: for_consumer, account: account, legacy_hook: legacy_hook, provider: provider,
+        allow_legacy_fallback: allow_legacy_fallback).resolve_endpoint
   end
 
-  def initialize(consumer:, account: nil, legacy_hook: nil)
+  def initialize(consumer:, account: nil, legacy_hook: nil, provider: nil, allow_legacy_fallback: true)
     @consumer = consumer&.to_sym
     @account = account
     @legacy_hook = legacy_hook
+    @provider = provider&.to_s
+    @allow_legacy_fallback = allow_legacy_fallback
   end
 
   def resolve
@@ -82,6 +85,8 @@ class Ai::CredentialResolver
   #
   # It lives inside the resolver and was never spread across consumers.
   def legacy_key
+    return nil unless @allow_legacy_fallback && @provider.nil?
+
     return nil unless Ai::ConsumerCompatibility.accepts?(@consumer, 'openai')
     return nil unless Ai::MigrationState.legacy_fallback_active?(legacy_hook: @legacy_hook)
 
@@ -120,6 +125,7 @@ class Ai::CredentialResolver
   # A credential the consumer cannot speak to is skipped, so resolution falls
   # through to a more generic link instead of failing at the provider (FR18).
   def accepted?(credential)
-    Ai::ConsumerCompatibility.accepts?(@consumer, credential.provider)
+    Ai::ConsumerCompatibility.accepts?(@consumer, credential.provider) &&
+      (@provider.nil? || credential.provider == @provider)
   end
 end

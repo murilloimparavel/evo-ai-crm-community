@@ -15,6 +15,7 @@ module Knowledge
 
       claim = claim_entry(entry_id)
       return claim unless claim.is_a?(Hash)
+      return :stale unless current_snapshot_matches?(entry_id, claim.fetch(:digest))
 
       facts = GraphExtractor.call(claim.fetch(:entry))
       normalized_facts = normalize_facts(facts, claim.fetch(:entry), claim.fetch(:digest))
@@ -35,7 +36,8 @@ module Knowledge
       return :missing unless entry
       return reset_ineligible_entry(entry) unless eligible?(entry)
 
-      digest = GraphDigest.call(entry)
+      profile = GraphExtractor.profile_identity(entry)
+      digest = GraphDigest.call(entry, profile: profile)
       return :unchanged if entry.graph_index_status == 'indexed' && entry.graph_index_digest == digest
       return :in_progress if live_claim?(entry, digest)
 
@@ -43,7 +45,7 @@ module Knowledge
       entry.update_columns(graph_indexing_digest: digest, graph_indexing_started_at: Time.current,
                            graph_index_status: 'indexing', graph_index_error: nil)
       # rubocop:enable Rails/SkipsModelValidations
-      { entry: entry, digest: digest }
+      { entry: entry, digest: digest, profile: profile }
     end
 
     def self.reset_ineligible_entry(entry)
@@ -58,6 +60,11 @@ module Knowledge
     def self.live_claim?(entry, digest)
       entry.graph_index_status == 'indexing' && entry.graph_indexing_digest == digest &&
         entry.graph_indexing_started_at && entry.graph_indexing_started_at > CLAIM_LEASE.ago
+    end
+
+    def self.current_snapshot_matches?(entry_id, digest)
+      entry = KnowledgeEntry.includes(:knowledge_base).find_by(id: entry_id)
+      entry && eligible?(entry) && GraphDigest.call(entry) == digest
     end
 
     def self.persist_facts(entry_id, digest, facts)
@@ -127,7 +134,7 @@ module Knowledge
 
       KnowledgeBase.exists?(id: entry.knowledge_base_id, account_scope: entry.account_scope, status: 'active')
     end
-    private_class_method :claim_entry, :claim_locked_entry, :reset_ineligible_entry, :live_claim?, :normalize_facts, :normalize_fact,
-                         :persist_facts, :mark_failed, :persist_failure_state, :eligible?
+    private_class_method :claim_entry, :claim_locked_entry, :reset_ineligible_entry, :live_claim?, :current_snapshot_matches?,
+                         :normalize_facts, :normalize_fact, :persist_facts, :mark_failed, :persist_failure_state, :eligible?
   end
 end

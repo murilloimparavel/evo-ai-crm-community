@@ -1,9 +1,10 @@
 class Api::V1::KnowledgeBasesController < Api::V1::BaseController
   require_permissions({ index: 'ai_knowledge.read', show: 'ai_knowledge.read', create: 'ai_knowledge.create',
                         update: 'ai_knowledge.update', archive: 'ai_knowledge.publish', test_retrieval: 'ai_knowledge.read',
-                        ingest_source: 'ai_knowledge.create', sources: 'ai_knowledge.read' })
+                        ingest_source: 'ai_knowledge.create', sources: 'ai_knowledge.read',
+                        etl_settings: 'ai_knowledge.read', update_etl_settings: 'ai_knowledge.update' })
   before_action :ensure_user!
-  before_action :find_base!, only: %i[show update archive test_retrieval ingest_source sources]
+  before_action :find_base!, only: %i[show update archive test_retrieval ingest_source sources etl_settings update_etl_settings]
 
   def index
     bases = scope.order(:name).to_a
@@ -66,6 +67,55 @@ class Api::V1::KnowledgeBasesController < Api::V1::BaseController
                    .select(:id, :ingestion_name, :ingestion_type, :status, :created_at, :updated_at)
                    .map { |entry| source_representation(entry) }
     render json: { data: data, meta: { page: page, per_page: per_page, total_count: total_count } }
+  end
+
+  def etl_settings
+    return render json: { error: 'account_scope_unavailable' }, status: :unprocessable_entity unless graph_settings_scope_supported?
+
+    catalog_available = has_user_permission?(Current.user.id, 'ai_api_keys.read')
+    providers = catalog_available ? graph_provider_catalog : []
+    render json: { data: graph_settings_representation(@base).merge(providers: providers,
+                                                                    catalog_available: catalog_available) }
+  rescue GraphModelCatalogUnavailable
+    render json: { error: 'model_catalog_unavailable' }, status: :service_unavailable
+  end
+
+  def update_etl_settings
+    return render json: { error: 'account_scope_unavailable' }, status: :unprocessable_entity unless graph_settings_scope_supported?
+    return render json: { error: 'base_archived' }, status: :unprocessable_entity unless @base.status == 'active'
+    unless params.key?(:provider) && params.key?(:model)
+      return render json: { error: 'provider_model_required' }, status: :unprocessable_entity
+    end
+
+    expected_version = integer_param(params[:lock_version])
+    return render json: { error: 'revision_required' }, status: :conflict if expected_version.nil?
+
+    provider_value = params[:provider]
+    model_value = params[:model]
+    unless (provider_value.nil? && model_value.nil?) || (provider_value.is_a?(String) && model_value.is_a?(String))
+      return render json: { error: 'invalid_provider_model' }, status: :unprocessable_entity
+    end
+
+    provider = provider_value
+    model = model_value
+    if provider || model
+      return render json: { error: 'Forbidden' }, status: :forbidden unless has_user_permission?(Current.user.id, 'ai_api_keys.read')
+      return render json: { error: 'invalid_provider_model' }, status: :unprocessable_entity unless provider.present? && model.present?
+      return render json: { error: 'invalid_provider_model' }, status: :unprocessable_entity unless %w[openai openrouter].include?(provider)
+
+      models = graph_provider_catalog(provider_filter: provider).find { |item| item[:id] == provider }&.fetch(:models, []) || []
+      return render json: { error: 'invalid_provider_model' }, status: :unprocessable_entity unless models.any? { |item| item[:id] == model }
+    end
+
+    @base.lock_version = expected_version
+    @base.update!(knowledge_graph_provider: provider, knowledge_graph_model: model, updated_by_id: Current.user.id)
+    render json: { data: graph_settings_representation(@base) }
+  rescue ActiveRecord::StaleObjectError
+    render json: { error: 'revision_conflict' }, status: :conflict
+  rescue ActiveRecord::RecordInvalid
+    render json: { error: 'invalid_provider_model' }, status: :unprocessable_entity
+  rescue GraphModelCatalogUnavailable
+    render json: { error: 'model_catalog_unavailable' }, status: :service_unavailable
   end
 
   def ingest_source
@@ -177,4 +227,84 @@ class Api::V1::KnowledgeBasesController < Api::V1::BaseController
   def can_publish_entries?(base)
     Current.user&.administrator? && has_user_permission?(Current.user.id, 'ai_knowledge.publish') && base.status == 'active'
   end
+
+  def graph_settings_representation(base)
+    inherited = Knowledge::GraphExtractor.inherited_profile
+    { provider: base.knowledge_graph_provider, model: base.knowledge_graph_model,
+      inherited: inherited&.slice(:provider, :model), lock_version: base.lock_version }
+  end
+
+  def graph_settings_scope_supported?
+    extension_scope = %i[runtime_context_current_id runtime_context_with_scope].any? do |hook|
+      EvoExtensionPoints.impl_for(hook)
+    end
+    runtime_scope = RuntimeConfig.account&.dig('id').presence || 'community'
+    !extension_scope && current_scope == runtime_scope.to_s
+  end
+
+  def graph_provider_catalog(provider_filter: nil)
+    failures = 0
+    providers = (provider_filter ? [provider_filter] : %w[openai openrouter]).filter_map do |provider|
+      credential = Ai::CredentialResolver.resolve(for_consumer: :knowledge_graph_etl,
+                                                  account: current_scope, provider: provider)
+      next unless credential && canonical_model_catalog_endpoint?(credential)
+
+      data = EvoAiCoreService.list_api_key_models(credential.id, request.headers)
+      models = normalized_graph_models(data, provider)
+      next if models.empty?
+
+      { id: provider, label: provider == 'openai' ? 'OpenAI' : 'OpenRouter', models: models }
+    rescue StandardError => e
+      Rails.logger.warn("Knowledge graph model catalog unavailable for #{provider} (#{e.class})")
+      failures += 1
+      nil
+    end
+    raise GraphModelCatalogUnavailable if providers.empty? && failures.positive?
+
+    providers
+  end
+
+  def canonical_model_catalog_endpoint?(credential)
+    provider = credential.provider
+    configured = credential.base_url.to_s.strip.sub(%r{/+\z}, '')
+    canonical = case provider
+                when 'openai' then 'https://api.openai.com/v1'
+                when 'openrouter' then Ai::CredentialResolver::PROVIDER_DEFAULT_BASE_URLS.fetch('openrouter')
+                end
+    configured.blank? || configured == canonical
+  end
+
+  def normalized_graph_models(response, provider)
+    rows = if response.is_a?(Array)
+             response
+           elsif response.is_a?(Hash)
+             response[:models] || response['models'] || response[:data] || response['data'] || []
+           else
+             []
+           end
+    return [] unless rows.is_a?(Array)
+
+    rows.filter_map do |row|
+      next unless row.is_a?(Hash)
+
+      raw_id = row[:value] || row['value'] || row[:id] || row['id']
+      prefix = "#{provider}/"
+      value = raw_id.to_s.strip
+      next unless value.start_with?(prefix)
+
+      id = value.delete_prefix(prefix)
+      next unless id.match?(Knowledge::GraphProfile::MODEL_PATTERN)
+
+      label = (row[:label] || row['label'] || row[:name] || row['name'] || id).to_s.first(200)
+      { id: id, label: label }
+    end.uniq { |row| row[:id] }
+  end
+
+  def integer_param(value)
+    Integer(value.to_s, 10)
+  rescue ArgumentError, TypeError
+    nil
+  end
+
+  class GraphModelCatalogUnavailable < StandardError; end
 end

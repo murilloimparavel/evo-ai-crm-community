@@ -4,13 +4,11 @@ require 'json'
 require 'net/http'
 require 'timeout'
 require 'uri'
+require_relative 'graph_profile'
 
 module Knowledge
   class GraphExtractor
-    ENABLED_ENV = 'KNOWLEDGE_GRAPH_ETL_ENABLED'
-    BASE_URL_ENV = 'KNOWLEDGE_GRAPH_LLM_BASE_URL'
-    MODEL_ENV = 'KNOWLEDGE_GRAPH_LLM_MODEL'
-    API_KEY_ENV = 'KNOWLEDGE_GRAPH_LLM_API_KEY'
+    ENABLED_ENV = GraphProfile::ENABLED_ENV
 
     MAX_SOURCE_CHARACTERS = 12_000
     MAX_RESPONSE_BYTES = 64.kilobytes
@@ -26,22 +24,22 @@ module Knowledge
     ].freeze
     TRIPLE_KEYS = %w[subject predicate object evidence].freeze
 
-    class Error < StandardError
-      attr_reader :code
-
-      def initialize(code, transient: false)
-        @code = code
-        @transient = transient
-        super(code)
-      end
-
-      def transient?
-        @transient
-      end
-    end
+    Error = GraphProfile::Error
 
     def self.call(entry)
       new.call(entry)
+    end
+
+    # Stable digest inputs only. Credential rotation or endpoint changes must
+    # bump KNOWLEDGE_GRAPH_PROFILE_REVISION; secrets never enter the digest.
+    def self.profile_identity(entry)
+      GraphProfile.identity(entry)
+    end
+
+    # Read-only metadata for the settings API; deliberately never returns keys
+    # or endpoints. The same credential ordering is used by extraction.
+    def self.inherited_profile
+      GraphProfile.metadata
     end
 
     def call(entry)
@@ -51,8 +49,10 @@ module Knowledge
       raise Error.new('source_empty') if source.blank?
       raise Error.new('source_too_large') if source.length > MAX_SOURCE_CHARACTERS
 
-      validate_configuration!
-      response = request_extraction(source)
+      assert_account_scope!(entry)
+      profile = GraphProfile.resolve(entry)
+      validate_configuration!(profile.endpoint)
+      response = request_extraction(source, profile)
       parse_triples(response, source)
     rescue Timeout::Error, Net::OpenTimeout, Net::ReadTimeout
       raise Error.new('request_timeout', transient: true)
@@ -66,10 +66,25 @@ module Knowledge
       ENV[ENABLED_ENV] == 'true'
     end
 
-    def validate_configuration!
-      raise Error.new('configuration_missing') if ENV[BASE_URL_ENV].blank? || ENV[MODEL_ENV].blank?
+    def assert_account_scope!(entry)
+      scope = entry.account_scope.to_s
+      account = RuntimeConfig.account
+      runtime_scope = account.is_a?(Hash) ? account['id'].presence || 'community' : 'community'
+      extension_scope = %i[runtime_context_current_id runtime_context_with_scope].any? do |hook|
+        EvoExtensionPoints.impl_for(hook)
+      end
+      configured_scope = ENV['KNOWLEDGE_RUNTIME_ACCOUNT_SCOPE']
+      valid = ENV['KNOWLEDGE_RUNTIME_ACCOUNT_MODE'] == 'community-single' && !extension_scope &&
+              configured_scope.present? && configured_scope == runtime_scope && scope == runtime_scope
+      raise Error.new('account_scope_unavailable') unless valid
+    rescue NameError, NoMethodError
+      raise Error.new('account_scope_unavailable')
+    end
 
-      uri = URI.parse(ENV.fetch(BASE_URL_ENV))
+    def validate_configuration!(endpoint)
+      raise Error.new('configuration_missing') if endpoint&.base_url.blank?
+
+      uri = URI.parse(endpoint.base_url)
       secure_transport = uri.is_a?(URI::HTTPS)
       local_http = uri.is_a?(URI::HTTP) && %w[localhost 127.0.0.1 ::1].include?(uri.host)
       valid = (secure_transport || local_http) && uri.host.present? && uri.userinfo.nil? && uri.query.nil? && uri.fragment.nil?
@@ -78,14 +93,15 @@ module Knowledge
       raise Error.new('configuration_invalid')
     end
 
-    def request_extraction(source)
-      uri = URI.join("#{ENV.fetch(BASE_URL_ENV).sub(%r{/+\z}, '')}/", 'chat/completions')
+    def request_extraction(source, profile)
+      endpoint = profile.endpoint
+      uri = URI.join("#{endpoint.base_url.sub(%r{/+\z}, '')}/", 'chat/completions')
       request = Net::HTTP::Post.new(uri)
       request['Content-Type'] = 'application/json'
       request['Accept'] = 'application/json'
-      request['Authorization'] = "Bearer #{ENV.fetch(API_KEY_ENV)}" if ENV[API_KEY_ENV].present?
+      request['Authorization'] = "Bearer #{endpoint.key}" if endpoint.key.present?
       request.body = JSON.generate(
-        model: ENV.fetch(MODEL_ENV),
+        model: profile.model,
         temperature: 0,
         max_tokens: 1200,
         response_format: { type: 'json_object' },

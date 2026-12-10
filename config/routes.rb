@@ -179,6 +179,8 @@ Rails.application.routes.draw do
           post :test_retrieval
           post :ingest_source
           get :sources
+          get :etl_settings
+          patch :etl_settings, action: :update_etl_settings
         end
       end
 

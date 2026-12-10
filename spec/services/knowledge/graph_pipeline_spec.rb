@@ -4,7 +4,7 @@ require 'rails_helper'
 require 'webmock/rspec'
 
 RSpec.describe 'Knowledge graph pipeline' do
-  let(:account_scope) { "graph-pipeline-#{SecureRandom.hex(5)}" }
+  let(:account_scope) { 'community' }
   let(:agent_id) { SecureRandom.uuid }
   let(:base) { KnowledgeBase.create!(account_scope: account_scope, name: 'Graph integration') }
   let(:endpoint) { 'http://127.0.0.1:9999/v1/chat/completions' }
@@ -12,6 +12,8 @@ RSpec.describe 'Knowledge graph pipeline' do
   it 'indexes through the real job, retrieves graph-only matches without model calls, reindexes updates, and honors revocation' do
     ClimateControl.modify(
       'KNOWLEDGE_GRAPH_ETL_ENABLED' => 'true',
+      'KNOWLEDGE_RUNTIME_ACCOUNT_MODE' => 'community-single',
+      'KNOWLEDGE_RUNTIME_ACCOUNT_SCOPE' => 'community',
       'KNOWLEDGE_GRAPH_RETRIEVAL_ENABLED' => 'true',
       'KNOWLEDGE_GRAPH_LLM_BASE_URL' => 'http://127.0.0.1:9999/v1',
       'KNOWLEDGE_GRAPH_LLM_MODEL' => 'local-pipeline-test-model',

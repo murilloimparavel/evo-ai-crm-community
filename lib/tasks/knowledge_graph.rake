@@ -1,14 +1,17 @@
 namespace :knowledge_graph do
   desc 'Enqueue active published knowledge entries for graph indexing'
   task backfill: :environment do
-    KnowledgeGraphTasks.enqueue(KnowledgeEntry.joins(:knowledge_base)
-                                 .where(status: 'published', knowledge_bases: { status: 'active' }))
+    entries = KnowledgeEntry.joins(:knowledge_base).where(status: 'published', knowledge_bases: { status: 'active' })
+    entries = entries.where(knowledge_base_id: ENV['KNOWLEDGE_GRAPH_BASE_ID']) if ENV['KNOWLEDGE_GRAPH_BASE_ID'].present?
+    KnowledgeGraphTasks.enqueue(entries)
   end
 
   desc 'Re-enqueue active published entries whose graph indexing failed'
   task retry_failed: :environment do
-    KnowledgeGraphTasks.enqueue(KnowledgeEntry.joins(:knowledge_base)
-                                 .where(status: 'published', graph_index_status: 'failed', knowledge_bases: { status: 'active' }))
+    entries = KnowledgeEntry.joins(:knowledge_base)
+                            .where(status: 'published', graph_index_status: 'failed', knowledge_bases: { status: 'active' })
+    entries = entries.where(knowledge_base_id: ENV['KNOWLEDGE_GRAPH_BASE_ID']) if ENV['KNOWLEDGE_GRAPH_BASE_ID'].present?
+    KnowledgeGraphTasks.enqueue(entries)
   end
 end
 

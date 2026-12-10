@@ -114,6 +114,10 @@ RSpec.describe KnowledgeRuntime::Retrieval do
     index_graph(foreign_article, subject: 'Acme', predicate: 'opened_in', object: 'Recife',
                 evidence: 'Acme inaugurou uma unidade em Recife.')
 
+    expect(Ai::CredentialResolver).not_to receive(:resolve)
+    expect(Ai::CredentialResolver).not_to receive(:resolve_endpoint)
+    expect(GlobalConfigService).not_to receive(:load)
+
     without_graph_retrieval do
       expect(described_class.call(account_scope: 'a', agent_id: agent_id, query: 'O que ocorreu na cidade Recife?')).to be_empty
     end

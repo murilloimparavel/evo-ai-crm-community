@@ -20,7 +20,7 @@ RSpec.describe 'POST /api/v1/contacts', type: :request do
   end
 
   def json_response
-    JSON.parse(response.body)
+    response.parsed_body
   end
 
   it 'creates contact with one label and persists it' do
@@ -472,7 +472,7 @@ RSpec.describe 'Api::V1::ContactsController', type: :request do
         delete "/api/v1/contacts/#{contact.id}", headers: headers
 
         expect(response).to have_http_status(:unprocessable_entity)
-        json_data = JSON.parse(response.body)
+        json_data = response.parsed_body
         expect(json_data['success']).to be false
         expect(json_data['error']['code']).to eq('OPERATION_NOT_ALLOWED')
         expect(json_data['error']['message']).to include('associated records that prevent deletion')
@@ -491,7 +491,7 @@ RSpec.describe 'Api::V1::ContactsController', type: :request do
         delete "/api/v1/contacts/#{contact.id}", headers: headers
 
         expect(response).to have_http_status(:unprocessable_entity)
-        json_data = JSON.parse(response.body)
+        json_data = response.parsed_body
         expect(json_data['success']).to be false
         expect(json_data['error']['code']).to eq('OPERATION_NOT_ALLOWED')
         expect(json_data['error']['message']).to include('Cannot delete contact')
@@ -575,7 +575,7 @@ RSpec.describe 'GET /api/v1/contacts/companies_list', type: :request do
     get '/api/v1/contacts/companies_list', headers: headers
 
     expect(response).to have_http_status(:ok)
-    payload = JSON.parse(response.body)['data']
+    payload = response.parsed_body['data']
     names = payload.map { |c| c['name'] }
     ids = payload.map { |c| c['id'] }
     expect(names).to include('Bare Co')

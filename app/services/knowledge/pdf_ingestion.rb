@@ -48,6 +48,18 @@ module Knowledge
       tempfile = Tempfile.new(['knowledge-source-', '.pdf'])
       tempfile.binmode
       upload.rewind
+      copy_pdf!(upload, tempfile)
+      tempfile.flush
+      yield tempfile.path
+    rescue Errno::ENOENT
+      raise Error.new('pdf_parser_unavailable', :service_unavailable)
+    ensure
+      tempfile&.close!
+      upload.rewind if upload.respond_to?(:rewind)
+      @deadline = nil
+    end
+
+    def copy_pdf!(upload, tempfile)
       header = +''
       total = 0
       while (chunk = upload.read(64.kilobytes))
@@ -59,15 +71,6 @@ module Knowledge
       end
       raise Error.new('invalid_pdf', :unprocessable_entity) unless header.start_with?('%PDF-')
       raise Error.new('invalid_pdf', :unprocessable_entity) if total.zero?
-
-      tempfile.flush
-      yield tempfile.path
-    rescue Errno::ENOENT
-      raise Error.new('pdf_parser_unavailable', :service_unavailable)
-    ensure
-      tempfile&.close!
-      upload.rewind if upload.respond_to?(:rewind)
-      @deadline = nil
     end
 
     def page_count(path)
@@ -91,52 +94,66 @@ module Knowledge
     def run_command(*command, limit:)
       output = +''
       error = +''
-      status = nil
-      Open3.popen3(*command, pgroup: true) do |stdin, stdout, stderr, wait_thread|
+      status = Open3.popen3(*command, pgroup: true) do |stdin, stdout, stderr, wait_thread|
         stdin.close
         stdout.binmode
         stderr.binmode
-        error_reader = Thread.new do
-          loop do
-            chunk = stderr.readpartial(4.kilobytes)
-            error << chunk.byteslice(0, 4.kilobytes - error.bytesize) if error.bytesize < 4.kilobytes
-          end
-        rescue IOError
-          nil
-        end
-        begin
-          timeout = @deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
-          raise Error.new('pdf_processing_timeout', :unprocessable_entity) unless timeout.positive?
-
-          Timeout.timeout(timeout) do
-            loop do
-              chunk = stdout.readpartial(8.kilobytes)
-              raise Error.new('document_too_large', :payload_too_large) if output.bytesize + chunk.bytesize > limit
-
-              output << chunk
-            rescue EOFError
-              break
-            end
-            status = wait_thread.value
-          end
-          error_reader.value
-        rescue Timeout::Error
-          raise Error.new('pdf_processing_timeout', :unprocessable_entity)
-        ensure
-          if wait_thread.alive?
-            kill_process_group('TERM', wait_thread.pid)
-            unless wait_thread.join(0.2)
-              kill_process_group('KILL', wait_thread.pid)
-              wait_thread.join
-            end
-          end
-          error_reader.kill if error_reader.alive?
-        end
+        error_reader = read_errors(stderr, error)
+        collect_output(stdout, wait_thread, error_reader, output, limit)
       end
 
       [output, error, status]
     rescue Errno::ENOENT
       raise Error.new('pdf_parser_unavailable', :service_unavailable)
+    end
+
+    def read_errors(stderr, error)
+      Thread.new do
+        loop do
+          chunk = stderr.readpartial(4.kilobytes)
+          error << chunk.byteslice(0, 4.kilobytes - error.bytesize) if error.bytesize < 4.kilobytes
+        end
+      rescue IOError
+        nil
+      end
+    end
+
+    def collect_output(stdout, wait_thread, error_reader, output, limit)
+      timeout = @deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      raise Error.new('pdf_processing_timeout', :unprocessable_entity) unless timeout.positive?
+
+      status = Timeout.timeout(timeout) do
+        read_output!(stdout, output, limit)
+        wait_thread.value
+      end
+      error_reader.value
+      status
+    rescue Timeout::Error
+      raise Error.new('pdf_processing_timeout', :unprocessable_entity)
+    ensure
+      stop_process(wait_thread)
+      error_reader.kill if error_reader.alive?
+    end
+
+    def read_output!(stdout, output, limit)
+      loop do
+        chunk = stdout.readpartial(8.kilobytes)
+        raise Error.new('document_too_large', :payload_too_large) if output.bytesize + chunk.bytesize > limit
+
+        output << chunk
+      rescue EOFError
+        break
+      end
+    end
+
+    def stop_process(wait_thread)
+      return unless wait_thread.alive?
+
+      kill_process_group('TERM', wait_thread.pid)
+      return if wait_thread.join(0.2)
+
+      kill_process_group('KILL', wait_thread.pid)
+      wait_thread.join
     end
 
     def kill_process_group(signal, pid)

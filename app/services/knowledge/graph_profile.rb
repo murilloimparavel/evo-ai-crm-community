@@ -43,8 +43,8 @@ module Knowledge
       # reads for every retrieval or article digest.
       def identity(entry)
         base = knowledge_base_for(entry)
-        provider = base&.knowledge_graph_provider if base&.respond_to?(:knowledge_graph_provider)
-        model = base&.knowledge_graph_model if base&.respond_to?(:knowledge_graph_model)
+        provider = base.knowledge_graph_provider if base.respond_to?(:knowledge_graph_provider)
+        model = base.knowledge_graph_model if base.respond_to?(:knowledge_graph_model)
         identity = if provider.present? || model.present?
                      { provider: provider.to_s, model: model.to_s }
                    elsif legacy_environment_configured?
@@ -74,8 +74,8 @@ module Knowledge
       # the credential resolver. It never falls through across providers.
       def resolve(entry)
         base = knowledge_base_for(entry)
-        selected_provider = base&.knowledge_graph_provider if base&.respond_to?(:knowledge_graph_provider)
-        selected_model = base&.knowledge_graph_model if base&.respond_to?(:knowledge_graph_model)
+        selected_provider = base.knowledge_graph_provider if base.respond_to?(:knowledge_graph_provider)
+        selected_model = base.knowledge_graph_model if base.respond_to?(:knowledge_graph_model)
         overridden = selected_provider.present? || selected_model.present?
         raise Error, 'configuration_invalid' if overridden && (selected_provider.blank? || selected_model.blank?)
 

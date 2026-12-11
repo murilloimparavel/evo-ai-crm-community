@@ -4,12 +4,12 @@ require 'webmock/rspec'
 require_relative '../../../app/services/knowledge/graph_extractor'
 
 RSpec.describe Knowledge::GraphExtractor do
-  SOURCE = 'O check-in começa às 14h na Pousada Central.'.freeze
-  BASE_URL = 'http://127.0.0.1:9999/v1'.freeze
-  ENDPOINT = "#{BASE_URL}/chat/completions".freeze
-  OPENROUTER_ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions'.freeze
+  let(:source) { 'O check-in começa às 14h na Pousada Central.' }
+  let(:base_url) { 'http://127.0.0.1:9999/v1' }
+  let(:endpoint) { "#{base_url}/chat/completions" }
+  let(:openrouter_endpoint) { 'https://openrouter.ai/api/v1/chat/completions' }
 
-  let(:entry) { Struct.new(:body, :account_scope, :knowledge_base).new(SOURCE, 'community', nil) }
+  let(:entry) { Struct.new(:body, :account_scope, :knowledge_base).new(source, 'community', nil) }
 
   before do
     allow(Ai::CredentialResolver).to receive(:resolve_endpoint).and_return(nil)
@@ -20,7 +20,7 @@ RSpec.describe Knowledge::GraphExtractor do
       expect { described_class.call(entry) }
         .to raise_error(described_class::Error) { |error| expect(error.code).to eq('extraction_disabled') }
     end
-    expect(WebMock).not_to have_requested(:post, ENDPOINT)
+    expect(WebMock).not_to have_requested(:post, endpoint)
   end
 
   it 'fails distinctly when opt-in configuration is missing' do
@@ -35,7 +35,7 @@ RSpec.describe Knowledge::GraphExtractor do
       expect { described_class.call(entry) }
         .to raise_error(described_class::Error) { |error| expect(error.code).to eq('configuration_invalid') }
     end
-    expect(WebMock).not_to have_requested(:post, ENDPOINT)
+    expect(WebMock).not_to have_requested(:post, endpoint)
   end
 
   it 'returns verified triples from a strict OpenAI-compatible completion without tools' do
@@ -46,9 +46,9 @@ RSpec.describe Knowledge::GraphExtractor do
       expect(described_class.call(entry)).to eq([triple])
     end
 
-    expect(WebMock).to have_requested(:post, ENDPOINT).with({}) { |request|
+    expect(WebMock).to have_requested(:post, endpoint).with({}) { |request|
       payload = JSON.parse(request.body)
-      payload['model'] == 'local-model' && payload['tools'].nil? && payload['messages'].last['content'].include?(SOURCE) &&
+      payload['model'] == 'local-model' && payload['tools'].nil? && payload['messages'].last['content'].include?(source) &&
         request.headers['Authorization'] == 'Bearer synthetic-only-key'
     }.once
   end
@@ -60,7 +60,7 @@ RSpec.describe Knowledge::GraphExtractor do
       expect(described_class.call(entry)).to eq([])
     end
 
-    expect(WebMock).to have_requested(:post, ENDPOINT).with { |request|
+    expect(WebMock).to have_requested(:post, endpoint).with { |request|
       request.headers['Authorization'].nil? && JSON.parse(request.body)['model'] == 'local-model'
     }.once
   end
@@ -76,10 +76,10 @@ RSpec.describe Knowledge::GraphExtractor do
   it 'uses the literal selected OpenRouter catalogue model and never falls back to the dedicated env profile' do
     selected = Struct.new(:knowledge_graph_provider, :knowledge_graph_model, :account_scope)
                      .new('openrouter', 'openrouter/auto', 'community')
-    selected_entry = Struct.new(:body, :account_scope, :knowledge_base).new(SOURCE, 'community', selected)
+    selected_entry = Struct.new(:body, :account_scope, :knowledge_base).new(source, 'community', selected)
     endpoint = Ai::CredentialResolver::Endpoint.new(key: 'registry-key', base_url: nil, provider: 'openrouter')
     allow(Ai::CredentialResolver).to receive(:resolve_endpoint).and_return(endpoint)
-    stub_request(:post, OPENROUTER_ENDPOINT).to_return_json(
+    stub_request(:post, openrouter_endpoint).to_return_json(
       body: { choices: [{ message: { content: '{"triples":[]}' } }] }
     )
 
@@ -87,7 +87,7 @@ RSpec.describe Knowledge::GraphExtractor do
       expect(described_class.call(selected_entry)).to eq([])
     end
 
-    expect(WebMock).to have_requested(:post, OPENROUTER_ENDPOINT).with { |request|
+    expect(WebMock).to have_requested(:post, openrouter_endpoint).with { |request|
       JSON.parse(request.body)['model'] == 'openrouter/auto' &&
         request.headers['Authorization'] == 'Bearer registry-key'
     }.once
@@ -96,13 +96,13 @@ RSpec.describe Knowledge::GraphExtractor do
   it 'does not fall back to inherited or legacy credentials when a base override is selected' do
     selected = Struct.new(:knowledge_graph_provider, :knowledge_graph_model, :account_scope)
                      .new('openai', 'gpt-test', 'community')
-    selected_entry = Struct.new(:body, :account_scope, :knowledge_base).new(SOURCE, 'community', selected)
+    selected_entry = Struct.new(:body, :account_scope, :knowledge_base).new(source, 'community', selected)
 
     with_config do
       expect { described_class.call(selected_entry) }
         .to raise_error(described_class::Error) { |error| expect(error.code).to eq('configuration_missing') }
     end
-    expect(WebMock).not_to have_requested(:post, ENDPOINT)
+    expect(WebMock).not_to have_requested(:post, endpoint)
   end
 
   it 'normalizes the inherited OpenRouter config exactly once' do
@@ -125,7 +125,7 @@ RSpec.describe Knowledge::GraphExtractor do
     end
     expect(identity).to include(provider: 'legacy_openai_compatible')
     expect(identity.fetch(:model)).to include('local-model')
-    expect(identity.fetch(:model)).not_to include(BASE_URL)
+    expect(identity.fetch(:model)).not_to include(base_url)
   end
 
   it 'keeps inherited digest identity independent of registry and configuration reads' do
@@ -173,7 +173,7 @@ RSpec.describe Knowledge::GraphExtractor do
   end
 
   it 'raises distinct errors for upstream failures and timeouts' do
-    stub_request(:post, ENDPOINT).to_return(status: 503, body: 'fixture failure')
+    stub_request(:post, endpoint).to_return(status: 503, body: 'fixture failure')
     with_config do
       expect { described_class.call(entry) }
         .to raise_error(described_class::Error) do |error|
@@ -182,13 +182,13 @@ RSpec.describe Knowledge::GraphExtractor do
         end
     end
 
-    stub_request(:post, ENDPOINT).to_return(status: 401, body: 'fixture unauthorized')
+    stub_request(:post, endpoint).to_return(status: 401, body: 'fixture unauthorized')
     with_config do
       expect { described_class.call(entry) }
         .to raise_error(described_class::Error) { |error| expect(error.transient?).to be(false) }
     end
 
-    stub_request(:post, ENDPOINT).to_timeout
+    stub_request(:post, endpoint).to_timeout
     with_config do
       expect { described_class.call(entry) }
         .to raise_error(described_class::Error) do |error|
@@ -203,7 +203,7 @@ RSpec.describe Knowledge::GraphExtractor do
       'KNOWLEDGE_GRAPH_ETL_ENABLED' => 'true',
       'KNOWLEDGE_RUNTIME_ACCOUNT_MODE' => 'community-single',
       'KNOWLEDGE_RUNTIME_ACCOUNT_SCOPE' => 'community',
-      'KNOWLEDGE_GRAPH_LLM_BASE_URL' => BASE_URL,
+      'KNOWLEDGE_GRAPH_LLM_BASE_URL' => base_url,
       'KNOWLEDGE_GRAPH_LLM_MODEL' => 'local-model',
       'KNOWLEDGE_GRAPH_LLM_API_KEY' => 'synthetic-only-key'
     }.merge(overrides)
@@ -211,13 +211,13 @@ RSpec.describe Knowledge::GraphExtractor do
   end
 
   it 'fails closed for a knowledge base outside the attested installation scope' do
-    foreign_entry = Struct.new(:body, :account_scope, :knowledge_base).new(SOURCE, 'another-account', nil)
+    foreign_entry = Struct.new(:body, :account_scope, :knowledge_base).new(source, 'another-account', nil)
 
     with_config do
       expect { described_class.call(foreign_entry) }
         .to raise_error(described_class::Error) { |error| expect(error.code).to eq('account_scope_unavailable') }
     end
-    expect(WebMock).not_to have_requested(:post, ENDPOINT)
+    expect(WebMock).not_to have_requested(:post, endpoint)
   end
 
   def stub_completion(content)
@@ -226,6 +226,6 @@ RSpec.describe Knowledge::GraphExtractor do
   end
 
   def stub_envelope(body)
-    stub_request(:post, ENDPOINT).to_return(status: 200, headers: { 'Content-Type' => 'application/json' }, body: body)
+    stub_request(:post, endpoint).to_return(status: 200, headers: { 'Content-Type' => 'application/json' }, body: body)
   end
 end

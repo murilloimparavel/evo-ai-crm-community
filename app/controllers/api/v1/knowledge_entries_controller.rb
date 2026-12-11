@@ -163,6 +163,6 @@ class Api::V1::KnowledgeEntriesController < Api::V1::BaseController
                            'created_at', 'updated_at', 'published_at', 'created_by_id', 'updated_by_id', 'knowledge_base_id')
          .merge('can_edit' => editable?(entry),
                 'can_publish' => (can_manage_publication? && entry.knowledge_base&.status == 'active') == true,
-                'can_archive' => !!can_manage_publication?)
+                'can_archive' => can_manage_publication? || false)
   end
 end

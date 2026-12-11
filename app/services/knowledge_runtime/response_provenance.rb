@@ -192,8 +192,9 @@ module KnowledgeRuntime
                            knowledge_agent_bindings: { account_scope: record.account_scope,
                                                        external_agent_id: record.executor_id, enabled: true }).first
     end
-    private_class_method :signed_claims!, :grant_identity!, :validate_lifetime!, :validate_executor!, :signed_delivery_identity!, :fresh_authority?,
-                         :validate_delivery!, :validate_reuse!, :validate_sources!, :validate_delivery_sources!, :existing_message!, :persist!, :current_policy?,
-                         :current_message?, :current_revision, :current_source?, :source_entry, :lock_delivery!
+    private_class_method :signed_claims!, :grant_identity!, :validate_lifetime!, :validate_executor!,
+                         :signed_delivery_identity!, :fresh_authority?, :validate_delivery!, :validate_reuse!,
+                         :validate_sources!, :validate_delivery_sources!, :existing_message!, :persist!,
+                         :current_policy?, :current_message?, :current_revision, :current_source?, :source_entry, :lock_delivery!
   end
 end

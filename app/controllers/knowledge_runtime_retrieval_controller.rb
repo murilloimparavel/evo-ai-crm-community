@@ -16,18 +16,23 @@ class KnowledgeRuntimeRetrievalController < ActionController::API
     proof = verify_executor_proof!(grant)
     payload = parse_payload!
 
-    revision = KnowledgeAgentAccessProfile.find_by(account_scope: grant.fetch('account_scope'),
-                                                   external_agent_id: proof.fetch('agent_id'))&.revision || 0
-    results = KnowledgeRuntime::Retrieval.call(account_scope: grant.fetch('account_scope'), agent_id: proof.fetch('agent_id'),
-                                               query: payload['query'], limit: payload.fetch('limit', 5))
     response.headers['Cache-Control'] = 'no-store'
-    render json: { results: results, profile_revision: revision }
+    render json: retrieval_response(grant, proof, payload)
   rescue KnowledgeRuntime::CustomerHistory::Denied, KnowledgeRuntime::Retrieval::InvalidRequest,
          JWT::DecodeError, OpenSSL::PKey::PKeyError, KeyError, JSON::ParserError, ArgumentError
     head :forbidden
   end
 
   private
+
+  def retrieval_response(grant, proof, payload)
+    scope = grant.fetch('account_scope')
+    agent = proof.fetch('agent_id')
+    revision = KnowledgeAgentAccessProfile.find_by(account_scope: scope, external_agent_id: agent)&.revision || 0
+    results = KnowledgeRuntime::Retrieval.call(account_scope: scope, agent_id: agent,
+                                               query: payload['query'], limit: payload.fetch('limit', 5))
+    { results: results, profile_revision: revision }
+  end
 
   def parse_payload!
     payload = JSON.parse(request.raw_post)

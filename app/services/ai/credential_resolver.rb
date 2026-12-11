@@ -85,10 +85,7 @@ class Ai::CredentialResolver
   #
   # It lives inside the resolver and was never spread across consumers.
   def legacy_key
-    return nil unless @allow_legacy_fallback && @provider.nil?
-
-    return nil unless Ai::ConsumerCompatibility.accepts?(@consumer, 'openai')
-    return nil unless Ai::MigrationState.legacy_fallback_active?(legacy_hook: @legacy_hook)
+    return nil unless legacy_fallback_available?
 
     global_key = GlobalConfigService.load('OPENAI_API_SECRET', nil)
     if global_key.present?
@@ -102,6 +99,12 @@ class Ai::CredentialResolver
   rescue StandardError => e
     Rails.logger.error("Ai::CredentialResolver legacy fallback: #{e.class}: #{e.message}")
     nil
+  end
+
+  def legacy_fallback_available?
+    @allow_legacy_fallback && @provider.nil? &&
+      Ai::ConsumerCompatibility.accepts?(@consumer, 'openai') &&
+      Ai::MigrationState.legacy_fallback_active?(legacy_hook: @legacy_hook)
   end
 
   # Consumers holding a Hook pass it in, so the fallback reads the very record

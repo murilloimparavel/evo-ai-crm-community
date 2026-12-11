@@ -51,12 +51,12 @@ module KnowledgeRuntime
       conversation, message, bot = records
       now = Time.now.to_i
       account_scope = community_account_scope!
-      knowledge_enabled = KnowledgeAgentBinding.joins(:knowledge_base).where(
+      knowledge_enabled = KnowledgeAgentBinding.joins(:knowledge_base).exists?(
         account_scope: account_scope,
         external_agent_id: root,
         enabled: true,
         knowledge_bases: { account_scope: account_scope, status: 'active' }
-      ).exists?
+      )
       { iss: issuer, aud: audience, iat: now, exp: now + TTL, jti: SecureRandom.uuid,
         account_scope: account_scope, knowledge_enabled: knowledge_enabled,
         conversation_id: conversation.id.to_s, inbox_id: conversation.inbox_id.to_s,

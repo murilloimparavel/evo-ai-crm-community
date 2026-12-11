@@ -74,31 +74,50 @@ module Knowledge
       # the credential resolver. It never falls through across providers.
       def resolve(entry)
         base = knowledge_base_for(entry)
-        selected_provider = base.knowledge_graph_provider if base.respond_to?(:knowledge_graph_provider)
-        selected_model = base.knowledge_graph_model if base.respond_to?(:knowledge_graph_model)
-        overridden = selected_provider.present? || selected_model.present?
-        raise Error, 'configuration_invalid' if overridden && (selected_provider.blank? || selected_model.blank?)
+        provider, model = selected_profile(base)
+        return legacy_environment_profile if provider.nil? && legacy_environment_configured?
 
-        return legacy_environment_profile if !overridden && legacy_environment_configured?
-        raise Error, 'configuration_missing' if !overridden && legacy_environment_partial?
+        raise Error, 'configuration_missing' if provider.nil? && legacy_environment_partial?
 
-        provider = selected_provider&.to_s
-        raise Error, 'configuration_invalid' if provider && PROVIDERS.exclude?(provider)
+        endpoint = registered_endpoint(base, provider)
+        provider ||= endpoint.provider
+        profile_for_endpoint(endpoint, provider, model)
+      end
+
+      private
+
+      def selected_profile(base)
+        provider = base.knowledge_graph_provider if base.respond_to?(:knowledge_graph_provider)
+        model = base.knowledge_graph_model if base.respond_to?(:knowledge_graph_model)
+        raise Error, 'configuration_invalid' if provider.present? != model.present?
+
+        [provider&.to_s, model&.to_s]
+      end
+
+      def registered_endpoint(base, provider)
+        validate_provider!(provider) if provider
 
         endpoint = Ai::CredentialResolver.resolve_endpoint(
           for_consumer: :knowledge_graph_etl, provider: provider, account: base&.account_scope,
           allow_legacy_fallback: false
         )
         raise Error, 'configuration_missing' if endpoint&.key.blank?
+        raise Error, 'configuration_invalid' if provider && endpoint.provider != provider
 
-        provider ||= endpoint.provider
-        raise Error, 'configuration_invalid' unless PROVIDERS.include?(provider) && endpoint.provider == provider
+        validate_provider!(endpoint.provider)
 
-        configured_base_url = endpoint.base_url.to_s.strip.sub(%r{/+\z}, '')
-        canonical_base_url = DEFAULT_BASE_URLS.fetch(provider)
-        raise Error, 'configuration_invalid' if configured_base_url.present? && configured_base_url != canonical_base_url
+        endpoint
+      end
 
-        model = selected_model&.to_s || configured_model(provider)
+      def validate_provider!(provider)
+        raise Error, 'configuration_invalid' if PROVIDERS.exclude?(provider)
+      end
+
+      def profile_for_endpoint(endpoint, provider, selected_model)
+        configured_url = endpoint.base_url.to_s.strip.sub(%r{/+\z}, '')
+        raise Error, 'configuration_invalid' if configured_url.present? && configured_url != DEFAULT_BASE_URLS.fetch(provider)
+
+        model = selected_model || configured_model(provider)
         raise Error, 'configuration_missing' if model.blank?
         raise Error, 'configuration_invalid' unless valid_model?(model)
 
@@ -107,8 +126,6 @@ module Knowledge
         )
         Profile.new(provider: provider, model: model, endpoint: endpoint)
       end
-
-      private
 
       def knowledge_base_for(entry)
         return entry if defined?(::KnowledgeBase) && entry.is_a?(::KnowledgeBase)
@@ -158,11 +175,16 @@ module Knowledge
         "#{ENV[MODEL_ENV].to_s.strip}@#{Digest::SHA256.hexdigest(destination)}"
       end
 
-      def safe_destination_identity(value)
-        uri = URI.parse(value.to_s)
+      def safe_destination?(uri)
         secure_transport = uri.is_a?(URI::HTTPS)
         local_http = uri.is_a?(URI::HTTP) && %w[localhost 127.0.0.1 ::1].include?(uri.host)
-        return 'invalid' unless (secure_transport || local_http) && uri.host.present? && uri.userinfo.nil? && uri.query.nil? && uri.fragment.nil?
+        (secure_transport || local_http) && uri.host.present? &&
+          [uri.userinfo, uri.query, uri.fragment].all?(&:nil?)
+      end
+
+      def safe_destination_identity(value)
+        uri = URI.parse(value.to_s)
+        return 'invalid' unless safe_destination?(uri)
 
         "#{uri.scheme}://#{uri.host.downcase}:#{uri.port}#{uri.path.to_s.sub(%r{/+\z}, '')}"
       rescue URI::InvalidURIError

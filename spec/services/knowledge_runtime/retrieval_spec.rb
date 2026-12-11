@@ -100,19 +100,19 @@ RSpec.describe KnowledgeRuntime::Retrieval do
                                      body: 'A equipe Acme inaugurou uma unidade em Recife.',
                                      content_type: 'company', status: 'published', source: 'comunicado')
     index_graph(article, subject: 'Acme', predicate: 'opened_in', object: 'Recife',
-                evidence: 'Acme inaugurou uma unidade em Recife.')
+                         evidence: 'Acme inaugurou uma unidade em Recife.')
     bind(base_a, agent_id)
     draft_article = KnowledgeEntry.create!(account_scope: 'a', knowledge_base: base_a, title: 'Rascunho',
                                            body: 'Acme inaugurou uma unidade em Recife.',
                                            content_type: 'company', status: 'draft')
     index_graph(draft_article, subject: 'Acme', predicate: 'opened_in', object: 'Recife',
-                evidence: 'Acme inaugurou uma unidade em Recife.')
+                               evidence: 'Acme inaugurou uma unidade em Recife.')
     bind(base_other, agent_id)
     foreign_article = KnowledgeEntry.create!(account_scope: 'b', knowledge_base: base_other, title: 'Registro estrangeiro',
                                              body: 'A equipe Acme inaugurou uma unidade em Recife.',
                                              content_type: 'company', status: 'published', source: 'outro')
     index_graph(foreign_article, subject: 'Acme', predicate: 'opened_in', object: 'Recife',
-                evidence: 'Acme inaugurou uma unidade em Recife.')
+                                 evidence: 'Acme inaugurou uma unidade em Recife.')
 
     expect(Ai::CredentialResolver).not_to receive(:resolve)
     expect(Ai::CredentialResolver).not_to receive(:resolve_endpoint)
@@ -142,7 +142,7 @@ RSpec.describe KnowledgeRuntime::Retrieval do
                                            body: 'Acme inaugurou uma unidade em Recife.',
                                            content_type: 'company', status: 'published')
     index_graph(graph_article, subject: 'Acme', predicate: 'opened_in', object: 'Recife',
-                evidence: 'Acme inaugurou uma unidade em Recife.')
+                               evidence: 'Acme inaugurou uma unidade em Recife.')
     bind(base_a, agent_id)
     bind(base_b, agent_id)
 
@@ -159,7 +159,7 @@ RSpec.describe KnowledgeRuntime::Retrieval do
                                      body: 'O relatório descreve a área conhecida como Recife Antigo.',
                                      content_type: 'company', status: 'published')
     index_graph(article, subject: 'Recife Antigo', predicate: 'part_of', object: 'Pernambuco',
-                evidence: 'área conhecida como Recife Antigo')
+                         evidence: 'área conhecida como Recife Antigo')
     bind(base_a, agent_id)
 
     with_graph_retrieval do
@@ -187,11 +187,11 @@ RSpec.describe KnowledgeRuntime::Retrieval do
                                            body: 'Central opera na região de Harbor.',
                                            content_type: 'company', status: 'published')
     index_graph(first_article, subject: 'Central', predicate: 'located_in', object: 'Bay',
-                evidence: 'Central fica na região de Bay.')
+                               evidence: 'Central fica na região de Bay.')
     index_graph(second_article, subject: 'Central', predicate: 'partners_with', object: 'Cedar',
-                evidence: 'Central mantém uma parceria com Cedar.')
+                                evidence: 'Central mantém uma parceria com Cedar.')
     index_graph(third_article, subject: 'Central', predicate: 'operates_in', object: 'Harbor',
-                evidence: 'Central opera na região de Harbor.')
+                               evidence: 'Central opera na região de Harbor.')
     first_binding = bind(base_a, agent_id)
     bind(base_b, agent_id)
     bind(third_base, agent_id)

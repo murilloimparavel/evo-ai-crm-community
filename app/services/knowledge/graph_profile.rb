@@ -77,32 +77,30 @@ module Knowledge
         selected_provider = base&.knowledge_graph_provider if base&.respond_to?(:knowledge_graph_provider)
         selected_model = base&.knowledge_graph_model if base&.respond_to?(:knowledge_graph_model)
         overridden = selected_provider.present? || selected_model.present?
-        raise Error.new('configuration_invalid') if overridden && (selected_provider.blank? || selected_model.blank?)
+        raise Error, 'configuration_invalid' if overridden && (selected_provider.blank? || selected_model.blank?)
 
-        if !overridden && legacy_environment_configured?
-          return legacy_environment_profile
-        end
-        raise Error.new('configuration_missing') if !overridden && legacy_environment_partial?
+        return legacy_environment_profile if !overridden && legacy_environment_configured?
+        raise Error, 'configuration_missing' if !overridden && legacy_environment_partial?
 
         provider = selected_provider&.to_s
-        if provider
-          raise Error.new('configuration_invalid') unless PROVIDERS.include?(provider)
-        end
+        raise Error, 'configuration_invalid' if provider && PROVIDERS.exclude?(provider)
+
         endpoint = Ai::CredentialResolver.resolve_endpoint(
           for_consumer: :knowledge_graph_etl, provider: provider, account: base&.account_scope,
           allow_legacy_fallback: false
         )
-        raise Error.new('configuration_missing') if endpoint&.key.blank?
+        raise Error, 'configuration_missing' if endpoint&.key.blank?
 
         provider ||= endpoint.provider
-        raise Error.new('configuration_invalid') unless PROVIDERS.include?(provider) && endpoint.provider == provider
+        raise Error, 'configuration_invalid' unless PROVIDERS.include?(provider) && endpoint.provider == provider
+
         configured_base_url = endpoint.base_url.to_s.strip.sub(%r{/+\z}, '')
         canonical_base_url = DEFAULT_BASE_URLS.fetch(provider)
-        raise Error.new('configuration_invalid') if configured_base_url.present? && configured_base_url != canonical_base_url
+        raise Error, 'configuration_invalid' if configured_base_url.present? && configured_base_url != canonical_base_url
 
         model = selected_model&.to_s || configured_model(provider)
-        raise Error.new('configuration_missing') if model.blank?
-        raise Error.new('configuration_invalid') unless valid_model?(model)
+        raise Error, 'configuration_missing' if model.blank?
+        raise Error, 'configuration_invalid' unless valid_model?(model)
 
         endpoint = Ai::CredentialResolver::Endpoint.new(
           key: endpoint.key, base_url: endpoint.base_url.presence || DEFAULT_BASE_URLS[provider], provider: provider
@@ -143,10 +141,10 @@ module Knowledge
 
       def legacy_environment_profile
         model = ENV.fetch(MODEL_ENV)
-        raise Error.new('configuration_invalid') unless valid_model?(model)
+        raise Error, 'configuration_invalid' unless valid_model?(model)
 
         endpoint = Ai::CredentialResolver::Endpoint.new(
-          key: ENV[API_KEY_ENV], base_url: ENV.fetch(BASE_URL_ENV), provider: 'legacy_openai_compatible'
+          key: ENV.fetch(API_KEY_ENV, nil), base_url: ENV.fetch(BASE_URL_ENV), provider: 'legacy_openai_compatible'
         )
         Profile.new(provider: 'legacy_openai_compatible', model: model, endpoint: endpoint)
       end
@@ -156,7 +154,7 @@ module Knowledge
       end
 
       def legacy_model_identity
-        destination = safe_destination_identity(ENV[BASE_URL_ENV])
+        destination = safe_destination_identity(ENV.fetch(BASE_URL_ENV, nil))
         "#{ENV[MODEL_ENV].to_s.strip}@#{Digest::SHA256.hexdigest(destination)}"
       end
 

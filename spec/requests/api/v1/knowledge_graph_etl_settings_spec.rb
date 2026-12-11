@@ -33,7 +33,7 @@ RSpec.describe 'Knowledge graph ETL settings API', type: :request do
     expect(data.dig('providers', 0, 'models').pluck('id')).to eq(%w[gpt-4.1-mini gpt-4.1-nano])
     expect(response.body).not_to include('credential-1', 'base_url', 'api_key', 'secret')
     expect(Ai::CredentialResolver).to have_received(:resolve).with(for_consumer: :knowledge_graph_etl,
-                                                                    account: 'community', provider: 'openai')
+                                                                   account: 'community', provider: 'openai')
   end
 
   it 'normalizes exactly one Core transport prefix and saves audit metadata' do

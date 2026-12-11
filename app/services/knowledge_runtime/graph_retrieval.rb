@@ -41,7 +41,7 @@ module KnowledgeRuntime
                                                  "#{both_endpoint_match} AS retrieval_both_endpoint_match, " \
                                                  "#{specificity} AS retrieval_entity_specificity"))
                                 .where(knowledge_entries: { account_scope: account_scope, status: 'published',
-                                                           graph_index_status: 'indexed' })
+                                                            graph_index_status: 'indexed' })
                                 .where(knowledge_bases: { account_scope: account_scope, status: 'active' })
                                 .where(knowledge_agent_bindings: { account_scope: account_scope,
                                                                    external_agent_id: agent_id, enabled: true })
@@ -60,11 +60,11 @@ module KnowledgeRuntime
                                      .select('graph_candidates.*')
       if existing_ids.any?
         quoted_ids = existing_ids.map { |id| KnowledgeGraphFact.connection.quote(id) }.join(', ')
-        candidates = candidates.order(Arel.sql("CASE WHEN graph_candidates.retrieval_entry_id IN " \
-                                                "(#{quoted_ids}) THEN 0 ELSE 1 END ASC, " \
-                                                'graph_candidates.retrieval_both_endpoint_match DESC, ' \
-                                                'graph_candidates.retrieval_entity_specificity DESC, ' \
-                                                'graph_candidates.retrieval_updated_at DESC'))
+        candidates = candidates.order(Arel.sql('CASE WHEN graph_candidates.retrieval_entry_id IN ' \
+                                               "(#{quoted_ids}) THEN 0 ELSE 1 END ASC, " \
+                                               'graph_candidates.retrieval_both_endpoint_match DESC, ' \
+                                               'graph_candidates.retrieval_entity_specificity DESC, ' \
+                                               'graph_candidates.retrieval_updated_at DESC'))
       else
         candidates = candidates.order(Arel.sql('graph_candidates.retrieval_both_endpoint_match DESC, ' \
                                                'graph_candidates.retrieval_entity_specificity DESC, ' \
@@ -107,7 +107,7 @@ module KnowledgeRuntime
 
       body_excerpt = entry.body.to_s.first(MAX_BODY)
       evidence = fact.evidence.to_s
-      return if evidence.blank? || !body_excerpt.include?(evidence)
+      return if evidence.blank? || body_excerpt.exclude?(evidence)
 
       subject = fact.subject
       object = fact.object

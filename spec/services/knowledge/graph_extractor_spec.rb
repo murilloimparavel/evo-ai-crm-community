@@ -75,7 +75,7 @@ RSpec.describe Knowledge::GraphExtractor do
 
   it 'uses the literal selected OpenRouter catalogue model and never falls back to the dedicated env profile' do
     selected = Struct.new(:knowledge_graph_provider, :knowledge_graph_model, :account_scope)
-                      .new('openrouter', 'openrouter/auto', 'community')
+                     .new('openrouter', 'openrouter/auto', 'community')
     selected_entry = Struct.new(:body, :account_scope, :knowledge_base).new(SOURCE, 'community', selected)
     endpoint = Ai::CredentialResolver::Endpoint.new(key: 'registry-key', base_url: nil, provider: 'openrouter')
     allow(Ai::CredentialResolver).to receive(:resolve_endpoint).and_return(endpoint)
@@ -95,7 +95,7 @@ RSpec.describe Knowledge::GraphExtractor do
 
   it 'does not fall back to inherited or legacy credentials when a base override is selected' do
     selected = Struct.new(:knowledge_graph_provider, :knowledge_graph_model, :account_scope)
-                      .new('openai', 'gpt-test', 'community')
+                     .new('openai', 'gpt-test', 'community')
     selected_entry = Struct.new(:body, :account_scope, :knowledge_base).new(SOURCE, 'community', selected)
 
     with_config do
@@ -198,7 +198,7 @@ RSpec.describe Knowledge::GraphExtractor do
     end
   end
 
-  def with_config(overrides = {})
+  def with_config(overrides = {}, &)
     values = {
       'KNOWLEDGE_GRAPH_ETL_ENABLED' => 'true',
       'KNOWLEDGE_RUNTIME_ACCOUNT_MODE' => 'community-single',
@@ -207,7 +207,7 @@ RSpec.describe Knowledge::GraphExtractor do
       'KNOWLEDGE_GRAPH_LLM_MODEL' => 'local-model',
       'KNOWLEDGE_GRAPH_LLM_API_KEY' => 'synthetic-only-key'
     }.merge(overrides)
-    ClimateControl.modify(values) { yield }
+    ClimateControl.modify(values, &)
   end
 
   it 'fails closed for a knowledge base outside the attested installation scope' do

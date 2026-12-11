@@ -81,7 +81,8 @@ module Knowledge
     end
 
     def extract_text(path)
-      output, _error, status = run_command('pdftotext', '-layout', '-enc', 'UTF-8', '-f', '1', '-l', MAX_PAGES.to_s, path, '-', limit: MAX_OUTPUT_BYTES)
+      output, _error, status = run_command('pdftotext', '-layout', '-enc', 'UTF-8', '-f', '1', '-l', MAX_PAGES.to_s, path, '-',
+                                           limit: MAX_OUTPUT_BYTES)
       raise Error.new('invalid_pdf', :unprocessable_entity) unless status.success?
 
       output
@@ -100,7 +101,7 @@ module Knowledge
             chunk = stderr.readpartial(4.kilobytes)
             error << chunk.byteslice(0, 4.kilobytes - error.bytesize) if error.bytesize < 4.kilobytes
           end
-        rescue EOFError, IOError
+        rescue IOError
           nil
         end
         begin

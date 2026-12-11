@@ -37,7 +37,7 @@ module KnowledgeRuntime
       end
       return results unless ENV['KNOWLEDGE_GRAPH_RETRIEVAL_ENABLED'] == 'true'
 
-      graph_results = GraphRetrieval.call(account_scope:, agent_id:, query:, limit:,
+      graph_results = GraphRetrieval.call(account_scope: account_scope, agent_id: agent_id, query: query, limit: limit,
                                           existing_entry_ids: results.map { |result| result[:id] },
                                           additional_limit: [limit - results.length, 0].max)
       supplemental = []

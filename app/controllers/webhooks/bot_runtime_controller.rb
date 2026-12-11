@@ -70,7 +70,7 @@ class Webhooks::BotRuntimeController < ActionController::API
   def provenance_required?(bot)
     return false unless ENV['KNOWLEDGE_RESPONSE_PROVENANCE_REQUIRED'] == 'true'
 
-    roots = ENV['KNOWLEDGE_RESPONSE_PROVENANCE_REQUIRED_ROOT_IDS']
+    roots = ENV.fetch('KNOWLEDGE_RESPONSE_PROVENANCE_REQUIRED_ROOT_IDS', nil)
     return true if roots.nil?
 
     ids = roots.split(',', -1).map { |id| id.strip.downcase }

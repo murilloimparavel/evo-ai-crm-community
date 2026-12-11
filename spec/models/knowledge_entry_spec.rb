@@ -17,7 +17,7 @@ RSpec.describe KnowledgeEntry, type: :model do
 
   it 'matches question phrasing through its lexical content without broadening to unrelated words' do
     address = described_class.create!(title: 'Endereço da Central de Reservas', body: 'Endereço de teste',
-                                       content_type: 'company', account_scope: 'community', status: 'published')
+                                      content_type: 'company', account_scope: 'community', status: 'published')
     unrelated = described_class.create!(title: 'Preço e disponibilidade', body: 'Diária e calendário',
                                         content_type: 'faq', account_scope: 'community', status: 'published')
 
@@ -30,7 +30,7 @@ RSpec.describe KnowledgeEntry, type: :model do
     checkin = described_class.create!(title: 'Regra de check-in', body: 'O check-in ocorre às 14:00.',
                                       content_type: 'rule', account_scope: 'community', status: 'published')
     early = described_class.create!(title: 'Entrada antecipada', body: 'A entrada antecipada depende da disponibilidade.',
-                                     content_type: 'rule', account_scope: 'community', status: 'published')
+                                    content_type: 'rule', account_scope: 'community', status: 'published')
 
     expect(described_class.search_published('Que horas posso fazer check-in?').pluck(:id)).to include(checkin.id)
     expect(described_class.search_published('Consigo chegar mais cedo?').pluck(:id)).to include(early.id)

@@ -13,7 +13,7 @@ RSpec.describe Knowledge::PdfIngestion do
   end
 
   it 'rejects uploads larger than five megabytes while copying to the temporary file' do
-    upload = StringIO.new("%PDF-1.4\n" + ('x' * described_class::MAX_FILE_BYTES))
+    upload = StringIO.new("%PDF-1.4\n#{('x' * described_class::MAX_FILE_BYTES)}")
 
     expect { described_class.extract(upload) }
       .to raise_error(described_class::Error) { |error| expect(error.code).to eq('file_too_large') }

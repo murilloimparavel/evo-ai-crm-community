@@ -64,8 +64,8 @@ class Api::V1::KnowledgeBasesController < Api::V1::BaseController
     sources = imported_entries
     total_count = sources.count
     data = sources.offset((page - 1) * per_page).limit(per_page)
-                   .select(:id, :ingestion_name, :ingestion_type, :status, :created_at, :updated_at)
-                   .map { |entry| source_representation(entry) }
+                  .select(:id, :ingestion_name, :ingestion_type, :status, :created_at, :updated_at)
+                  .map { |entry| source_representation(entry) }
     render json: { data: data, meta: { page: page, per_page: per_page, total_count: total_count } }
   end
 
@@ -83,9 +83,7 @@ class Api::V1::KnowledgeBasesController < Api::V1::BaseController
   def update_etl_settings
     return render json: { error: 'account_scope_unavailable' }, status: :unprocessable_entity unless graph_settings_scope_supported?
     return render json: { error: 'base_archived' }, status: :unprocessable_entity unless @base.status == 'active'
-    unless params.key?(:provider) && params.key?(:model)
-      return render json: { error: 'provider_model_required' }, status: :unprocessable_entity
-    end
+    return render json: { error: 'provider_model_required' }, status: :unprocessable_entity unless params.key?(:provider) && params.key?(:model)
 
     expected_version = integer_param(params[:lock_version])
     return render json: { error: 'revision_required' }, status: :conflict if expected_version.nil?

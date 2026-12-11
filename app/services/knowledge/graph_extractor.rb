@@ -43,18 +43,18 @@ module Knowledge
     end
 
     def call(entry)
-      raise Error.new('extraction_disabled') unless enabled?
+      raise Error, 'extraction_disabled' unless enabled?
 
       source = entry.body.to_s
-      raise Error.new('source_empty') if source.blank?
-      raise Error.new('source_too_large') if source.length > MAX_SOURCE_CHARACTERS
+      raise Error, 'source_empty' if source.blank?
+      raise Error, 'source_too_large' if source.length > MAX_SOURCE_CHARACTERS
 
       assert_account_scope!(entry)
       profile = GraphProfile.resolve(entry)
       validate_configuration!(profile.endpoint)
       response = request_extraction(source, profile)
       parse_triples(response, source)
-    rescue Timeout::Error, Net::OpenTimeout, Net::ReadTimeout
+    rescue Timeout::Error
       raise Error.new('request_timeout', transient: true)
     rescue SocketError, IOError, SystemCallError, OpenSSL::SSL::SSLError
       raise Error.new('upstream_unavailable', transient: true)
@@ -73,24 +73,24 @@ module Knowledge
       extension_scope = %i[runtime_context_current_id runtime_context_with_scope].any? do |hook|
         EvoExtensionPoints.impl_for(hook)
       end
-      configured_scope = ENV['KNOWLEDGE_RUNTIME_ACCOUNT_SCOPE']
+      configured_scope = ENV.fetch('KNOWLEDGE_RUNTIME_ACCOUNT_SCOPE', nil)
       valid = ENV['KNOWLEDGE_RUNTIME_ACCOUNT_MODE'] == 'community-single' && !extension_scope &&
               configured_scope.present? && configured_scope == runtime_scope && scope == runtime_scope
-      raise Error.new('account_scope_unavailable') unless valid
-    rescue NameError, NoMethodError
-      raise Error.new('account_scope_unavailable')
+      raise Error, 'account_scope_unavailable' unless valid
+    rescue NameError
+      raise Error, 'account_scope_unavailable'
     end
 
     def validate_configuration!(endpoint)
-      raise Error.new('configuration_missing') if endpoint&.base_url.blank?
+      raise Error, 'configuration_missing' if endpoint&.base_url.blank?
 
       uri = URI.parse(endpoint.base_url)
       secure_transport = uri.is_a?(URI::HTTPS)
       local_http = uri.is_a?(URI::HTTP) && %w[localhost 127.0.0.1 ::1].include?(uri.host)
       valid = (secure_transport || local_http) && uri.host.present? && uri.userinfo.nil? && uri.query.nil? && uri.fragment.nil?
-      raise Error.new('configuration_invalid') unless valid
+      raise Error, 'configuration_invalid' unless valid
     rescue URI::InvalidURIError
-      raise Error.new('configuration_invalid')
+      raise Error, 'configuration_invalid'
     end
 
     def request_extraction(source, profile)
@@ -115,14 +115,14 @@ module Knowledge
       deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + TIMEOUT_SECONDS
       Timeout.timeout(TIMEOUT_SECONDS) do
         response = Net::HTTP.start(uri.host, uri.port, use_ssl: uri.is_a?(URI::HTTPS),
-                                   open_timeout: OPEN_TIMEOUT_SECONDS, read_timeout: READ_TIMEOUT_SECONDS) do |http|
+                                                       open_timeout: OPEN_TIMEOUT_SECONDS, read_timeout: READ_TIMEOUT_SECONDS) do |http|
           remaining = deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
           raise Timeout::Error if remaining <= 0
 
           http.read_timeout = [READ_TIMEOUT_SECONDS, remaining].min
           http.request(request) do |result|
             result.read_body do |chunk|
-              raise Error.new('response_too_large') if body.bytesize + chunk.bytesize > MAX_RESPONSE_BYTES
+              raise Error, 'response_too_large' if body.bytesize + chunk.bytesize > MAX_RESPONSE_BYTES
 
               body << chunk
             end
@@ -136,7 +136,7 @@ module Knowledge
       end
       completion_content(body)
     rescue JSON::GeneratorError
-      raise Error.new('invalid_source')
+      raise Error, 'invalid_source'
     end
 
     def completion_content(response_body)
@@ -145,11 +145,11 @@ module Knowledge
       first_choice = choices.first if choices.is_a?(Array)
       message = first_choice['message'] if first_choice.is_a?(Hash)
       content = message['content'] if message.is_a?(Hash)
-      raise Error.new('invalid_response') unless content.is_a?(String)
+      raise Error, 'invalid_response' unless content.is_a?(String)
 
       content
-    rescue JSON::ParserError, JSON::NestingError, TypeError
-      raise Error.new('invalid_response')
+    rescue JSON::ParserError, TypeError
+      raise Error, 'invalid_response'
     end
 
     def system_prompt
@@ -167,16 +167,16 @@ module Knowledge
 
     def parse_triples(response_body, source)
       parsed = JSON.parse(response_body, max_nesting: 8)
-      raise Error.new('invalid_response') unless parsed.is_a?(Hash) && parsed.keys == ['triples'] && parsed['triples'].is_a?(Array)
-      raise Error.new('invalid_response') if parsed['triples'].length > MAX_TRIPLES
+      raise Error, 'invalid_response' unless parsed.is_a?(Hash) && parsed.keys == ['triples'] && parsed['triples'].is_a?(Array)
+      raise Error, 'invalid_response' if parsed['triples'].length > MAX_TRIPLES
 
       parsed['triples'].map { |triple| validate_triple(triple, source) }
-    rescue JSON::ParserError, JSON::NestingError
-      raise Error.new('invalid_response')
+    rescue JSON::ParserError
+      raise Error, 'invalid_response'
     end
 
     def validate_triple(triple, source)
-      raise Error.new('unsupported_triple') unless triple.is_a?(Hash) && triple.keys.sort == TRIPLE_KEYS.sort
+      raise Error, 'unsupported_triple' unless triple.is_a?(Hash) && triple.keys.sort == TRIPLE_KEYS.sort
 
       subject = bounded_string(triple['subject'], MAX_TERM_CHARACTERS)
       predicate = triple['predicate']
@@ -184,13 +184,13 @@ module Knowledge
       evidence = bounded_string(triple['evidence'], MAX_EVIDENCE_CHARACTERS)
       supported = PREDICATES.include?(predicate) && source.include?(subject) && source.include?(object) &&
                   source.include?(evidence) && evidence.include?(subject) && evidence.include?(object)
-      raise Error.new('unsupported_triple') unless supported
+      raise Error, 'unsupported_triple' unless supported
 
       { subject: subject, predicate: predicate, object: object, evidence: evidence }
     end
 
     def bounded_string(value, maximum)
-      raise Error.new('unsupported_triple') unless value.is_a?(String) && value.present? && value.length <= maximum
+      raise Error, 'unsupported_triple' unless value.is_a?(String) && value.present? && value.length <= maximum
 
       value
     end

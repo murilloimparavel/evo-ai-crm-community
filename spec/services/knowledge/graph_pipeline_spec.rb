@@ -43,7 +43,7 @@ RSpec.describe 'Knowledge graph pipeline' do
         .to have_enqueued_job(Knowledge::GraphIndexJob).with(entry.id)
       expect(Knowledge::GraphIndexJob.perform_now(entry.id)).to eq(:indexed)
       expect(entry.reload.graph_index_status).to eq('indexed')
-      expect(entry.knowledge_graph_facts.pluck(:predicate, :object)).to eq([['located_in', 'Colorado']])
+      expect(entry.knowledge_graph_facts.pluck(:predicate, :object)).to eq([%w[located_in Colorado]])
       expect(WebMock).to have_requested(:post, endpoint).once
 
       graph_only_query = 'Is Mount Elbert located in Oregon?'
@@ -65,7 +65,7 @@ RSpec.describe 'Knowledge graph pipeline' do
                                               query: graph_only_query)).to be_empty
       expect(Knowledge::GraphIndexJob.perform_now(entry.id)).to eq(:indexed)
       expect(entry.reload.graph_index_status).to eq('indexed')
-      expect(entry.knowledge_graph_facts.pluck(:predicate, :object)).to eq([['located_in', 'Aspen']])
+      expect(entry.knowledge_graph_facts.pluck(:predicate, :object)).to eq([%w[located_in Aspen]])
       expect(WebMock).to have_requested(:post, endpoint).twice
 
       refreshed = KnowledgeRuntime::Retrieval.call(account_scope: account_scope, agent_id: agent_id,

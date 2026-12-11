@@ -49,19 +49,19 @@ RSpec.describe 'Knowledge agent bindings API', type: :request do
 
   it 'exposes supported graph paths without internal digests in the preview' do
     allow(KnowledgeRuntime::Retrieval).to receive(:call).and_return([
-      { id: SecureRandom.uuid, title: 'Article', body: 'Acme operates in Recife.', source: 'guide',
-        knowledge_base_id: base.id, knowledge_base_name: base.name, body_sha256: 'internal-hash',
-        graph_paths: [{ subject: 'Acme', predicate: 'operates_in', object: 'Recife',
-                        evidence: 'Acme operates in Recife.', path: ['Acme', 'operates_in', 'Recife'], hops: 1 }] }
-    ])
+                                                                      { id: SecureRandom.uuid, title: 'Article', body: 'Acme operates in Recife.', source: 'guide',
+                                                                        knowledge_base_id: base.id, knowledge_base_name: base.name, body_sha256: 'internal-hash',
+                                                                        graph_paths: [{ subject: 'Acme', predicate: 'operates_in', object: 'Recife',
+                                                                                        evidence: 'Acme operates in Recife.', path: %w[Acme operates_in Recife], hops: 1 }] }
+                                                                    ])
 
     post "#{path}/test_retrieval", params: { query: 'Acme Recife' }, as: :json
 
     result = response.parsed_body.dig('data', 'results').first
     expect(result.fetch('graph_paths')).to eq([
-      { 'subject' => 'Acme', 'predicate' => 'operates_in', 'object' => 'Recife',
-        'evidence' => 'Acme operates in Recife.' }
-    ])
+                                                { 'subject' => 'Acme', 'predicate' => 'operates_in', 'object' => 'Recife',
+                                                  'evidence' => 'Acme operates in Recife.' }
+                                              ])
     expect(result.keys).not_to include('body_sha256', 'graph_index_digest')
   end
 

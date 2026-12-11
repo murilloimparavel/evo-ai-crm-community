@@ -131,7 +131,7 @@ module KnowledgeRuntime
         base = KnowledgeBase.lock.find_by(id: entry.knowledge_base_id, account_scope: scope, status: 'active')
         raise Denied unless base && base.lock_version == source['base_version']
         raise Denied unless KnowledgeAgentBinding.exists?(account_scope: scope, external_agent_id: executor,
-                                                         knowledge_base_id: base.id, enabled: true)
+                                                          knowledge_base_id: base.id, enabled: true)
         raise Denied unless Digest::SHA256.hexdigest(entry.body) == source['body_sha256'] && entry.updated_at.iso8601(6) == source['updated_at']
       end
     end

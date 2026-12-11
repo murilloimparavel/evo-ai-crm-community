@@ -169,6 +169,9 @@ jobs:
           ruby-version: '3.4.12'
           bundler-cache: true
 
+      - name: Install PDF extraction tools
+        run: sudo apt-get update && sudo apt-get install -y poppler-utils
+
       - name: Run full RSpec suite against base and PR head
         run: |
           set -euo pipefail

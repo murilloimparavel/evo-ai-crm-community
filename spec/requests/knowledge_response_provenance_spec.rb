@@ -232,7 +232,12 @@ RSpec.describe 'Signed response provenance' do
     expect(response).to have_http_status(:forbidden)
   ensure
     previous.nil? ? ENV.delete('KNOWLEDGE_RESPONSE_PROVENANCE_REQUIRED') : ENV['KNOWLEDGE_RESPONSE_PROVENANCE_REQUIRED'] = previous
-    previous_roots.nil? ? ENV.delete('KNOWLEDGE_RESPONSE_PROVENANCE_REQUIRED_ROOT_IDS') : ENV['KNOWLEDGE_RESPONSE_PROVENANCE_REQUIRED_ROOT_IDS'] = previous_roots
+    if previous_roots.nil?
+      ENV.delete('KNOWLEDGE_RESPONSE_PROVENANCE_REQUIRED_ROOT_IDS')
+    else
+      ENV['KNOWLEDGE_RESPONSE_PROVENANCE_REQUIRED_ROOT_IDS'] =
+        previous_roots
+    end
   end
 
   def cleanup

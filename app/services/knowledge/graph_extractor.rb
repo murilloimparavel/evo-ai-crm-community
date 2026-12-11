@@ -70,30 +70,75 @@ module Knowledge
       scope = entry.account_scope.to_s
       account = RuntimeConfig.account
       runtime_scope = account.is_a?(Hash) ? account['id'].presence || 'community' : 'community'
+      raise Error, 'account_scope_unavailable' unless valid_account_scope?(scope, runtime_scope)
+    rescue NameError
+      raise Error, 'account_scope_unavailable'
+    end
+
+    def valid_account_scope?(scope, runtime_scope)
       extension_scope = %i[runtime_context_current_id runtime_context_with_scope].any? do |hook|
         EvoExtensionPoints.impl_for(hook)
       end
       configured_scope = ENV.fetch('KNOWLEDGE_RUNTIME_ACCOUNT_SCOPE', nil)
-      valid = ENV['KNOWLEDGE_RUNTIME_ACCOUNT_MODE'] == 'community-single' && !extension_scope &&
-              configured_scope.present? && configured_scope == runtime_scope && scope == runtime_scope
-      raise Error, 'account_scope_unavailable' unless valid
-    rescue NameError
-      raise Error, 'account_scope_unavailable'
+      ENV['KNOWLEDGE_RUNTIME_ACCOUNT_MODE'] == 'community-single' && !extension_scope &&
+        configured_scope.present? && [configured_scope, scope] == [runtime_scope, runtime_scope]
     end
 
     def validate_configuration!(endpoint)
       raise Error, 'configuration_missing' if endpoint&.base_url.blank?
 
       uri = URI.parse(endpoint.base_url)
-      secure_transport = uri.is_a?(URI::HTTPS)
-      local_http = uri.is_a?(URI::HTTP) && %w[localhost 127.0.0.1 ::1].include?(uri.host)
-      valid = (secure_transport || local_http) && uri.host.present? && uri.userinfo.nil? && uri.query.nil? && uri.fragment.nil?
-      raise Error, 'configuration_invalid' unless valid
+      raise Error, 'configuration_invalid' unless valid_endpoint?(uri)
     rescue URI::InvalidURIError
       raise Error, 'configuration_invalid'
     end
 
+    def valid_endpoint?(uri)
+      secure_transport = uri.is_a?(URI::HTTPS)
+      local_http = uri.is_a?(URI::HTTP) && %w[localhost 127.0.0.1 ::1].include?(uri.host)
+      (secure_transport || local_http) && uri.host.present? &&
+        [uri.userinfo, uri.query, uri.fragment].all?(&:nil?)
+    end
+
     def request_extraction(source, profile)
+      request, uri = build_request(source, profile)
+      body = +''
+      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + TIMEOUT_SECONDS
+      Timeout.timeout(TIMEOUT_SECONDS) do
+        response = execute_request(uri, request, body, deadline)
+        validate_response!(response)
+      end
+      completion_content(body)
+    rescue JSON::GeneratorError
+      raise Error, 'invalid_source'
+    end
+
+    def execute_request(uri, request, body, deadline)
+      Net::HTTP.start(uri.host, uri.port, use_ssl: uri.is_a?(URI::HTTPS),
+                                          open_timeout: OPEN_TIMEOUT_SECONDS, read_timeout: READ_TIMEOUT_SECONDS) do |http|
+        remaining = deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        raise Timeout::Error if remaining <= 0
+
+        http.read_timeout = [READ_TIMEOUT_SECONDS, remaining].min
+        http.request(request) do |result|
+          result.read_body do |chunk|
+            raise Error, 'response_too_large' if body.bytesize + chunk.bytesize > MAX_RESPONSE_BYTES
+
+            body << chunk
+          end
+        end
+      end
+    end
+
+    def validate_response!(response)
+      return if response.is_a?(Net::HTTPSuccess)
+
+      status = response.code.to_i
+      transient = status == 408 || status == 429 || status >= 500
+      raise Error.new('upstream_error', transient: transient)
+    end
+
+    def build_request(source, profile)
       endpoint = profile.endpoint
       uri = URI.join("#{endpoint.base_url.sub(%r{/+\z}, '')}/", 'chat/completions')
       request = Net::HTTP::Post.new(uri)
@@ -111,32 +156,7 @@ module Knowledge
         ]
       )
 
-      body = +''
-      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + TIMEOUT_SECONDS
-      Timeout.timeout(TIMEOUT_SECONDS) do
-        response = Net::HTTP.start(uri.host, uri.port, use_ssl: uri.is_a?(URI::HTTPS),
-                                                       open_timeout: OPEN_TIMEOUT_SECONDS, read_timeout: READ_TIMEOUT_SECONDS) do |http|
-          remaining = deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
-          raise Timeout::Error if remaining <= 0
-
-          http.read_timeout = [READ_TIMEOUT_SECONDS, remaining].min
-          http.request(request) do |result|
-            result.read_body do |chunk|
-              raise Error, 'response_too_large' if body.bytesize + chunk.bytesize > MAX_RESPONSE_BYTES
-
-              body << chunk
-            end
-          end
-        end
-        unless response.is_a?(Net::HTTPSuccess)
-          status = response.code.to_i
-          transient = status == 408 || status == 429 || status >= 500
-          raise Error.new('upstream_error', transient: transient)
-        end
-      end
-      completion_content(body)
-    rescue JSON::GeneratorError
-      raise Error, 'invalid_source'
+      [request, uri]
     end
 
     def completion_content(response_body)
@@ -176,17 +196,21 @@ module Knowledge
     end
 
     def validate_triple(triple, source)
-      raise Error, 'unsupported_triple' unless triple.is_a?(Hash) && triple.keys.sort == TRIPLE_KEYS.sort
+      raise Error, 'unsupported_triple' unless valid_triple_shape?(triple)
 
       subject = bounded_string(triple['subject'], MAX_TERM_CHARACTERS)
       predicate = triple['predicate']
       object = bounded_string(triple['object'], MAX_TERM_CHARACTERS)
       evidence = bounded_string(triple['evidence'], MAX_EVIDENCE_CHARACTERS)
-      supported = PREDICATES.include?(predicate) && source.include?(subject) && source.include?(object) &&
-                  source.include?(evidence) && evidence.include?(subject) && evidence.include?(object)
-      raise Error, 'unsupported_triple' unless supported
+      raise Error, 'unsupported_triple' unless PREDICATES.include?(predicate)
+      raise Error, 'unsupported_triple' unless [subject, object, evidence].all? { |part| source.include?(part) }
+      raise Error, 'unsupported_triple' unless [subject, object].all? { |part| evidence.include?(part) }
 
       { subject: subject, predicate: predicate, object: object, evidence: evidence }
+    end
+
+    def valid_triple_shape?(triple)
+      triple.is_a?(Hash) && triple.keys.sort == TRIPLE_KEYS.sort
     end
 
     def bounded_string(value, maximum)

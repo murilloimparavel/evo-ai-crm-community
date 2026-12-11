@@ -46,7 +46,7 @@ class Whatsapp::TemplatePublicationService
     status = if e.message.start_with?('Meta accepted the request') || persisted_status == 'submitting'
                'submission_unknown'
              else
-               persisted_status || 'not_submitted'
+               'failed'
              end
     publication&.update!(status: status,
                          operational_error: e.message.truncate(500))

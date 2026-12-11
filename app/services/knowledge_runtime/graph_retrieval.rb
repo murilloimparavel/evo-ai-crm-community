@@ -6,6 +6,27 @@ module KnowledgeRuntime
     MAX_SOURCE_BODY = 12_000
     MAX_QUERY_TOKENS = 32
     MAX_ENTITY_WORDS = 8
+    FACT_PROJECTION = 'DISTINCT ON (knowledge_entries.id) knowledge_graph_facts.*, ' \
+                      'knowledge_entries.id AS retrieval_entry_id, ' \
+                      'knowledge_entries.account_scope AS retrieval_account_scope, ' \
+                      'knowledge_entries.knowledge_base_id AS retrieval_base_id, ' \
+                      'knowledge_entries.title AS retrieval_title, ' \
+                      'knowledge_entries.body AS retrieval_body, ' \
+                      'knowledge_entries.content_type AS retrieval_content_type, ' \
+                      'knowledge_entries.source AS retrieval_source, ' \
+                      'knowledge_entries.tags AS retrieval_tags, ' \
+                      'knowledge_entries.updated_at AS retrieval_updated_at, ' \
+                      'knowledge_entries.graph_index_digest AS retrieval_index_digest, ' \
+                      'knowledge_bases.name AS retrieval_base_name, ' \
+                      'knowledge_bases.lock_version AS retrieval_base_version, ' \
+                      'knowledge_bases.knowledge_graph_provider AS retrieval_graph_provider, ' \
+                      'knowledge_bases.knowledge_graph_model AS retrieval_graph_model, ' \
+                      '(lower(knowledge_graph_facts.subject) IN (?) AND lower(knowledge_graph_facts.object) IN (?)) ' \
+                      'AS retrieval_both_endpoint_match, ' \
+                      'GREATEST(CASE WHEN lower(knowledge_graph_facts.subject) IN (?) ' \
+                      'THEN char_length(knowledge_graph_facts.subject) ELSE 0 END, ' \
+                      'CASE WHEN lower(knowledge_graph_facts.object) IN (?) ' \
+                      'THEN char_length(knowledge_graph_facts.object) ELSE 0 END) AS retrieval_entity_specificity'
 
     # The keyword interface is shared with the lexical retrieval service.
     # rubocop:disable Metrics/ParameterLists
@@ -48,28 +69,7 @@ module KnowledgeRuntime
     private_class_method :matching_facts
 
     def self.fact_projection(entities)
-      Arel.sql('DISTINCT ON (knowledge_entries.id) knowledge_graph_facts.*, ' \
-               'knowledge_entries.id AS retrieval_entry_id, ' \
-               'knowledge_entries.account_scope AS retrieval_account_scope, ' \
-               'knowledge_entries.knowledge_base_id AS retrieval_base_id, ' \
-               'knowledge_entries.title AS retrieval_title, ' \
-               'knowledge_entries.body AS retrieval_body, ' \
-               'knowledge_entries.content_type AS retrieval_content_type, ' \
-               'knowledge_entries.source AS retrieval_source, ' \
-               'knowledge_entries.tags AS retrieval_tags, ' \
-               'knowledge_entries.updated_at AS retrieval_updated_at, ' \
-               'knowledge_entries.graph_index_digest AS retrieval_index_digest, ' \
-               'knowledge_bases.name AS retrieval_base_name, ' \
-               'knowledge_bases.lock_version AS retrieval_base_version, ' \
-               'knowledge_bases.knowledge_graph_provider AS retrieval_graph_provider, ' \
-               'knowledge_bases.knowledge_graph_model AS retrieval_graph_model, ' \
-               '(lower(knowledge_graph_facts.subject) IN (?) AND lower(knowledge_graph_facts.object) IN (?)) ' \
-               'AS retrieval_both_endpoint_match, ' \
-               'GREATEST(CASE WHEN lower(knowledge_graph_facts.subject) IN (?) ' \
-               'THEN char_length(knowledge_graph_facts.subject) ELSE 0 END, ' \
-               'CASE WHEN lower(knowledge_graph_facts.object) IN (?) ' \
-               'THEN char_length(knowledge_graph_facts.object) ELSE 0 END) AS retrieval_entity_specificity',
-               entities, entities, entities, entities)
+      Arel.sql(FACT_PROJECTION, entities, entities, entities, entities)
     end
     private_class_method :fact_projection
 

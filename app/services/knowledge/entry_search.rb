@@ -30,18 +30,20 @@ module Knowledge
       matches = candidates.map { "#{vector} @@ plainto_tsquery('portuguese', ?)" }
       relation = @scope.where(["(#{matches.join(' OR ')})", *candidates])
 
+      relation.order(Arel.sql(ranking_expression(candidates, vector))).limit(@limit)
+    end
+
+    private
+
+    def ranking_expression(candidates, vector)
       priority = candidates.each_with_index.map do |candidate, index|
         "WHEN #{vector} @@ plainto_tsquery('portuguese', #{@scope.klass.connection.quote(candidate)}) THEN #{index}"
       end.join(' ')
       ranking = candidates.map do |candidate|
         "ts_rank(#{vector}, plainto_tsquery('portuguese', #{@scope.klass.connection.quote(candidate)}))"
       end.join(' + ')
-
-      relation.order(Arel.sql("CASE #{priority} ELSE #{candidates.length} END ASC, (#{ranking}) DESC"))
-              .limit(@limit)
+      "CASE #{priority} ELSE #{candidates.length} END ASC, (#{ranking}) DESC"
     end
-
-    private
 
     def normalized_query
       @query.gsub(/[[:punct:]]/, ' ').split

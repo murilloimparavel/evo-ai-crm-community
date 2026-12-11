@@ -122,18 +122,22 @@ module KnowledgeRuntime
       profile = KnowledgeAgentAccessProfile.lock.find_by(account_scope: scope, external_agent_id: executor)
       raise Denied unless profile && profile.revision == proof['profile_revision']
 
-      proof['sources'].each do |source|
-        raise Denied unless source.is_a?(Hash)
+      proof['sources'].each { |source| validate_delivery_source!(source, scope, executor) }
+    end
 
-        entry = KnowledgeEntry.lock.find_by(id: source['id'], account_scope: scope, status: 'published')
-        raise Denied unless entry
+    def self.validate_delivery_source!(source, scope, executor)
+      raise Denied unless source.is_a?(Hash)
 
-        base = KnowledgeBase.lock.find_by(id: entry.knowledge_base_id, account_scope: scope, status: 'active')
-        raise Denied unless base && base.lock_version == source['base_version']
-        raise Denied unless KnowledgeAgentBinding.exists?(account_scope: scope, external_agent_id: executor,
-                                                          knowledge_base_id: base.id, enabled: true)
-        raise Denied unless Digest::SHA256.hexdigest(entry.body) == source['body_sha256'] && entry.updated_at.iso8601(6) == source['updated_at']
-      end
+      entry = KnowledgeEntry.lock.find_by(id: source['id'], account_scope: scope, status: 'published')
+      raise Denied unless entry
+
+      base = KnowledgeBase.lock.find_by(id: entry.knowledge_base_id, account_scope: scope, status: 'active')
+      raise Denied unless base && base.lock_version == source['base_version']
+      raise Denied unless KnowledgeAgentBinding.exists?(account_scope: scope, external_agent_id: executor,
+                                                        knowledge_base_id: base.id, enabled: true)
+
+      source_version = [Digest::SHA256.hexdigest(entry.body), entry.updated_at.iso8601(6)]
+      raise Denied unless source_version == source.values_at('body_sha256', 'updated_at')
     end
 
     def self.existing_message!(existing, conversation, proof)
@@ -194,7 +198,7 @@ module KnowledgeRuntime
     end
     private_class_method :signed_claims!, :grant_identity!, :validate_lifetime!, :validate_executor!,
                          :signed_delivery_identity!, :fresh_authority?, :validate_delivery!, :validate_reuse!,
-                         :validate_sources!, :validate_delivery_sources!, :existing_message!, :persist!,
+                         :validate_sources!, :validate_delivery_sources!, :validate_delivery_source!, :existing_message!, :persist!,
                          :current_policy?, :current_message?, :current_revision, :current_source?, :source_entry, :lock_delivery!
   end
 end

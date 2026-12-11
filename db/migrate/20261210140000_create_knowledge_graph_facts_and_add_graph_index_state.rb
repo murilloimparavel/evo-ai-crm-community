@@ -2,11 +2,13 @@
 
 class CreateKnowledgeGraphFactsAndAddGraphIndexState < ActiveRecord::Migration[7.0]
   def change
-    add_column :knowledge_entries, :graph_index_digest, :string, limit: 64
-    add_column :knowledge_entries, :graph_indexing_digest, :string, limit: 64
-    add_column :knowledge_entries, :graph_indexing_started_at, :datetime
-    add_column :knowledge_entries, :graph_index_status, :string, limit: 16, null: false, default: 'pending'
-    add_column :knowledge_entries, :graph_index_error, :string, limit: 512
+    change_table :knowledge_entries, bulk: true do |table|
+      table.string :graph_index_digest, limit: 64
+      table.string :graph_indexing_digest, limit: 64
+      table.datetime :graph_indexing_started_at
+      table.string :graph_index_status, limit: 16, null: false, default: 'pending'
+      table.string :graph_index_error, limit: 512
+    end
 
     add_check_constraint :knowledge_entries,
                          "graph_index_status IN ('pending', 'indexing', 'indexed', 'failed')",
@@ -18,6 +20,12 @@ class CreateKnowledgeGraphFactsAndAddGraphIndexState < ActiveRecord::Migration[7
     add_index :knowledge_entries, %i[graph_index_status graph_indexing_started_at],
               name: 'idx_knowledge_entries_graph_index_claim'
 
+    create_graph_facts
+  end
+
+  private
+
+  def create_graph_facts
     create_table :knowledge_graph_facts, id: :uuid do |t|
       t.references :knowledge_entry, type: :uuid, null: false, foreign_key: { on_delete: :cascade }
       t.string :source_digest, limit: 64, null: false

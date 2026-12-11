@@ -40,6 +40,10 @@ RSpec.describe Knowledge::PdfIngestion do
       '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
       "<< /Length #{stream.bytesize} >>\nstream\n#{stream}\nendstream"
     ]
+    build_pdf(objects)
+  end
+
+  def build_pdf(objects)
     pdf = "%PDF-1.4\n"
     offsets = [0]
     objects.each_with_index do |object, index|

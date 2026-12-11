@@ -13,8 +13,11 @@ RSpec.describe 'Knowledge graph provider selection through indexing', type: :req
   let(:bearer) { 'Bearer synthetic-user-session' }
   let(:source) { 'Mount Elbert is located in Colorado.' }
 
+  # The shared Core table is created outside transactional examples.
+  # rubocop:disable RSpec/BeforeAfterAll
   before(:all) { EvoCoreApiKeysTable.create! }
   after(:all) { EvoCoreApiKeysTable.drop! }
+  # rubocop:enable RSpec/BeforeAfterAll
 
   around do |example|
     ClimateControl.modify(
@@ -32,6 +35,8 @@ RSpec.describe 'Knowledge graph provider selection through indexing', type: :req
 
   after { Current.reset }
 
+  # This example checks the selected credential through the complete request and job lifecycle.
+  # rubocop:disable RSpec/ExampleLength, RSpec/MultipleExpectations, Rails/SkipsModelValidations
   it 'persists the catalogue choice, decrypts the same registered credential for the worker and answers without another completion' do
     id = SecureRandom.uuid
     Ai::Credential.insert_all!([{ id: id, name: "Synthetic #{id}", provider: 'openrouter', key: Ai::CredentialEncryptor.encrypt(api_key),
@@ -70,4 +75,5 @@ RSpec.describe 'Knowledge graph provider selection through indexing', type: :req
     expect(catalog).to have_been_requested.once
     expect(completion).to have_been_requested.once
   end
+  # rubocop:enable RSpec/ExampleLength, RSpec/MultipleExpectations, Rails/SkipsModelValidations
 end

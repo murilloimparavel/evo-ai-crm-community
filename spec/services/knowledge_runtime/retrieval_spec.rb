@@ -95,7 +95,7 @@ RSpec.describe KnowledgeRuntime::Retrieval do
       .to raise_error(described_class::InvalidRequest)
   end
 
-  it 'keeps the graph off by default and returns a current one-hop source when enabled' do
+  it 'keeps the graph off by default and returns a current one-hop source when enabled' do # rubocop:disable RSpec/ExampleLength
     article = KnowledgeEntry.create!(account_scope: 'a', knowledge_base: base_a, title: 'Registro operacional',
                                      body: 'A equipe Acme inaugurou uma unidade em Recife.',
                                      content_type: 'company', status: 'published', source: 'comunicado')
@@ -175,7 +175,7 @@ RSpec.describe KnowledgeRuntime::Retrieval do
     end
   end
 
-  it 'keeps each one-hop fact tied to its own base and rechecks revoked bindings' do
+  it 'keeps each one-hop fact tied to its own base and rechecks revoked bindings' do # rubocop:disable RSpec/ExampleLength, RSpec/MultipleExpectations
     first_article = KnowledgeEntry.create!(account_scope: 'a', knowledge_base: base_a, title: 'Registro A',
                                            body: 'Central fica na região de Bay.',
                                            content_type: 'company', status: 'published')

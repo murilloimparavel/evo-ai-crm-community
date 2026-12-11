@@ -3,12 +3,14 @@
 require 'rails_helper'
 require 'webmock/rspec'
 
-RSpec.describe 'Knowledge graph pipeline' do
+RSpec.describe Knowledge::GraphIndexer, '.call' do
   let(:account_scope) { 'community' }
   let(:agent_id) { SecureRandom.uuid }
   let(:base) { KnowledgeBase.create!(account_scope: account_scope, name: 'Graph integration') }
   let(:endpoint) { 'http://127.0.0.1:9999/v1/chat/completions' }
 
+  # The integration example verifies the full lifecycle in one ordered flow.
+  # rubocop:disable RSpec/ExampleLength, RSpec/MultipleExpectations
   it 'indexes through the real job, retrieves graph-only matches without model calls, reindexes updates, and honors revocation' do
     ClimateControl.modify(
       'KNOWLEDGE_GRAPH_ETL_ENABLED' => 'true',
@@ -80,6 +82,8 @@ RSpec.describe 'Knowledge graph pipeline' do
       expect(WebMock).to have_requested(:post, endpoint).twice
     end
   end
+
+  # rubocop:enable RSpec/ExampleLength, RSpec/MultipleExpectations
 
   def completion_for(subject:, predicate:, object:, evidence:)
     content = { triples: [{ subject: subject, predicate: predicate, object: object, evidence: evidence }] }.to_json

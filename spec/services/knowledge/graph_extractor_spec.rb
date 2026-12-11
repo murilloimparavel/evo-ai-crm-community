@@ -177,8 +177,7 @@ RSpec.describe Knowledge::GraphExtractor do
     with_config do
       expect { described_class.call(entry) }
         .to raise_error(described_class::Error) do |error|
-          expect(error.code).to eq('upstream_error')
-          expect(error.transient?).to be(true)
+          expect(error).to have_attributes(code: 'upstream_error', transient?: true)
         end
     end
 
@@ -192,8 +191,7 @@ RSpec.describe Knowledge::GraphExtractor do
     with_config do
       expect { described_class.call(entry) }
         .to raise_error(described_class::Error) do |error|
-          expect(error.code).to eq('request_timeout')
-          expect(error.transient?).to be(true)
+          expect(error).to have_attributes(code: 'request_timeout', transient?: true)
         end
     end
   end

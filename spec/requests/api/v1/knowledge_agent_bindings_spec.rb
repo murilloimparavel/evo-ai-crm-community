@@ -48,12 +48,12 @@ RSpec.describe 'Knowledge agent bindings API', type: :request do
   end
 
   it 'exposes supported graph paths without internal digests in the preview' do
-    allow(KnowledgeRuntime::Retrieval).to receive(:call).and_return([
-                                                                      { id: SecureRandom.uuid, title: 'Article', body: 'Acme operates in Recife.', source: 'guide',
-                                                                        knowledge_base_id: base.id, knowledge_base_name: base.name, body_sha256: 'internal-hash',
-                                                                        graph_paths: [{ subject: 'Acme', predicate: 'operates_in', object: 'Recife',
-                                                                                        evidence: 'Acme operates in Recife.', path: %w[Acme operates_in Recife], hops: 1 }] }
-                                                                    ])
+    graph_path = { subject: 'Acme', predicate: 'operates_in', object: 'Recife',
+                   evidence: 'Acme operates in Recife.', path: %w[Acme operates_in Recife], hops: 1 }
+    result = { id: SecureRandom.uuid, title: 'Article', body: 'Acme operates in Recife.', source: 'guide',
+               knowledge_base_id: base.id, knowledge_base_name: base.name, body_sha256: 'internal-hash',
+               graph_paths: [graph_path] }
+    allow(KnowledgeRuntime::Retrieval).to receive(:call).and_return([result])
 
     post "#{path}/test_retrieval", params: { query: 'Acme Recife' }, as: :json
 

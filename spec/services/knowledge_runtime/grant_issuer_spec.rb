@@ -2,7 +2,7 @@
 
 require 'rails_helper'
 
-RSpec.describe KnowledgeRuntime::GrantIssuer do
+RSpec.describe KnowledgeRuntime::GrantIssuer do # rubocop:disable RSpec/MultipleMemoizedHelpers
   let(:key) { OpenSSL::PKey::RSA.generate(2048) }
   let(:conversation_id) { '11111111-1111-4111-8111-111111111111' }
   let(:inbox_id) { '22222222-2222-4222-8222-222222222222' }

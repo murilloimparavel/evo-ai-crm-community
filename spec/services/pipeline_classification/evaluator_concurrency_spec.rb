@@ -1,19 +1,30 @@
 require 'rails_helper'
-require 'database_cleaner/active_record'
 require 'timeout'
 
 RSpec.describe PipelineClassification::Evaluator do
   self.use_transactional_tests = false
   around do |example|
-    cleaner = DatabaseCleaner[:active_record]
-    cleaner.strategy = :truncation
-    cleaner.cleaning { example.run }
+    raise 'Concurrency specs require the test environment' unless Rails.env.test?
+
+    truncate_tables = lambda do
+      connection = ActiveRecord::Base.connection
+      tables = connection.tables - %w[schema_migrations ar_internal_metadata]
+      unless tables.empty?
+        quoted_tables = tables.map { |table| connection.quote_table_name(table) }.join(', ')
+        connection.execute("TRUNCATE TABLE #{quoted_tables} RESTART IDENTITY CASCADE")
+      end
+    end
+
+    truncate_tables.call
+    example.run
+  ensure
+    truncate_tables&.call if Rails.env.test?
   end
 
   # Keep the complete approval/race lifecycle and its observable side effects in one regression example.
   it 'serializes competing aggregate editors and returns a conflict to the stale editor' do # rubocop:disable RSpec/ExampleLength
     user = User.create!(name: 'Synthetic owner', email: "concurrency-#{SecureRandom.hex(4)}@example.test")
-    pipeline = Pipeline.create!(name: 'Concurrent catalog', created_by: user)
+    pipeline = Pipeline.create!(name: "Concurrent catalog #{SecureRandom.hex(4)}", created_by: user)
     PipelineStage.create!(pipeline: pipeline, name: 'Considering', position: 1)
     hash = PipelineClassification::Catalog.new(pipeline).hash
     start = Queue.new

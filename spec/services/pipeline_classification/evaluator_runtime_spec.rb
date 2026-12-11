@@ -180,6 +180,120 @@ RSpec.describe PipelineClassification::Evaluator do
     expect(PipelineClassificationBudgetReservation.where(pipeline_classification_result: row).count).to eq(1)
   end
 
+  it 'resumes a provider cooldown block once the circuit closes and revalidates the current generation' do
+    b = business
+    incoming(b)
+    row = due_result(b)
+    row.update!(status: 'blocked', reason: 'provider_circuit_open')
+    InstallationConfig.create!(name: PipelineClassification::CircuitBreaker::NAME,
+                               value: { 'consecutive_failures' => 5, 'manual_reset_required' => false,
+                                        'open_until' => 1.minute.from_now.iso8601 })
+    allow(PipelineClassification::EvaluateJob).to receive(:perform_later)
+
+    PipelineClassification::SchedulerJob.perform_now
+    expect(row.reload.status).to eq('blocked')
+
+    InstallationConfig.find_by!(name: PipelineClassification::CircuitBreaker::NAME)
+                      .update!(value: { 'consecutive_failures' => 5, 'manual_reset_required' => false,
+                                        'open_until' => 1.second.ago.iso8601 })
+    2.times { PipelineClassification::SchedulerJob.perform_now }
+    expect(row.reload.status).to eq('reserved')
+    expect(PipelineClassification::EvaluateJob).to have_received(:perform_later).with(row.id).twice
+
+    incoming(b, text: 'A newer request')
+    PipelineClassification::SchedulerJob.perform_now
+    expect(row.reload.status).to eq('cancelled')
+  end
+
+  # The integrated scheduler, job and provider flow is intentionally exercised end to end.
+  # rubocop:disable RSpec/ExampleLength, RSpec/MultipleExpectations
+  it 'starts one fresh generation after a daily limit block crosses the budget day' do
+    travel_to(Time.current.change(usec: 0))
+    b = business
+    incoming(b)
+    row = due_result(b)
+    row.update!(status: 'blocked', reason: 'daily_cost_limit')
+
+    travel 1.day
+    PipelineClassification::SchedulerJob.perform_now
+    renewed_state = state(b)
+    expect(renewed_state.generation).to eq(row.generation + 1)
+    expect(row.reload.status).to eq('blocked')
+    expect(PipelineClassificationResult.where(pipeline: b[:pipeline], conversation: b[:conversation]).count).to eq(1)
+
+    travel_to(renewed_state.reload.due_at + 0.01)
+    queued_ids = []
+    allow(PipelineClassification::EvaluateJob).to receive(:perform_later) { |id| queued_ids << id }
+    2.times { PipelineClassification::SchedulerJob.perform_now }
+    rows = PipelineClassificationResult.where(pipeline: b[:pipeline], conversation: b[:conversation]).order(:generation)
+    expect(rows.count).to eq(2)
+    expect(rows.last.generation).to eq(renewed_state.generation)
+    expect(rows.last.status).to eq('reserved')
+    expect(PipelineClassificationBudgetReservation.where(pipeline_classification_result: rows.last)).to be_empty
+
+    client = instance_double(Ai::JevClient, call: response)
+    allow(Ai::DecisionClient).to receive(:for_pipeline).and_return(client)
+    queued_ids.each { |id| PipelineClassification::EvaluateJob.perform_now(id) }
+    expect(queued_ids).to include(rows.last.id)
+    expect(queued_ids.count(rows.last.id)).to be > 1
+    expect(client).to have_received(:call).once
+    expect(rows.last.reload.status).to eq('classified')
+    expect(PipelineClassificationBudgetReservation.where(pipeline_classification_result: rows.last).count).to eq(1)
+    expect(b[:item].reload.pipeline_stage_id).to eq(b[:stage].id)
+    expect(b[:pipeline].config.dig('classification', 'mode')).to eq('observe')
+  ensure
+    travel_back
+  end
+  # rubocop:enable RSpec/ExampleLength, RSpec/MultipleExpectations
+
+  it 'starts a fresh provider retry generation when the blocked result TTL has expired' do
+    travel_to(Time.current.change(usec: 0))
+    b = business
+    incoming(b)
+    row = due_result(b)
+    row.update!(status: 'blocked', reason: 'provider_circuit_open')
+
+    travel_to(row.expires_at + 1.second)
+    PipelineClassification::SchedulerJob.perform_now
+    renewed_state = state(b)
+    expect(renewed_state.generation).to eq(row.generation + 1)
+    expect(row.reload.status).to eq('blocked')
+
+    travel_to(renewed_state.reload.due_at + 0.01)
+    PipelineClassification::SchedulerJob.perform_now
+    replacement = PipelineClassificationResult.where(pipeline: b[:pipeline], conversation: b[:conversation])
+                                              .where(generation: renewed_state.generation).sole
+    expect(replacement.status).to eq('reserved')
+    expect(replacement.expires_at).to be > row.expires_at
+  ensure
+    travel_back
+  end
+
+  it 'skips more than one hundred blocked rows from stale generations before a current daily retry' do
+    travel_to(Time.current.change(usec: 0))
+    b = business
+    incoming(b)
+    row = due_result(b)
+    stale = Array.new(101) do |index|
+      PipelineClassificationResult.create!(pipeline: b[:pipeline], conversation: b[:conversation],
+                                           pipeline_classification_catalog: b[:catalog], generation: 10_000 + index,
+                                           revision: row.revision, catalog_hash: row.catalog_hash, model: row.model,
+                                           question_version: row.question_version, source_incoming_message_id: row.source_incoming_message_id,
+                                           expires_at: row.expires_at, status: 'blocked', reason: 'daily_cost_limit',
+                                           created_at: 2.days.ago)
+    end
+    row.update!(status: 'blocked', reason: 'daily_cost_limit', created_at: 1.day.ago)
+
+    travel 1.day
+    PipelineClassification::SchedulerJob.perform_now
+
+    expect(state(b).generation).to eq(row.generation + 1)
+    expect(row.reload.status).to eq('blocked')
+    expect(stale.count { |candidate| candidate.reload.status == 'blocked' }).to eq(101)
+  ensure
+    travel_back
+  end
+
   it 'preserves billed usage and invalidates a result when a new incoming arrives during HTTP' do
     b = business
     incoming(b)

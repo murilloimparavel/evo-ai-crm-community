@@ -68,6 +68,138 @@ RSpec.describe 'POST /api/v1/contacts', type: :request do
     expect(response).to have_http_status(:unprocessable_content)
     expect(json_response.dig('error', 'code')).to eq('INVALID_PARAMETER')
   end
+
+  it 'identifies existing contacts for distinct duplicate fields' do
+    email_contact = Contact.create!(name: 'Email contact', email: 'existing@example.com')
+    phone_contact = Contact.create!(name: 'Phone contact', phone_number: '+5511998765432')
+
+    post '/api/v1/contacts', params: { name: 'New', email: 'EXISTING@example.com', phone_number: '+5511998765432' }, headers: headers, as: :json
+
+    expect(response).to have_http_status(:unprocessable_entity)
+    expect(json_response.dig('error', 'code')).to eq('RESOURCE_ALREADY_EXISTS')
+    expect(json_response.dig('error', 'details', 'contacts')).to include(
+      hash_including('id' => email_contact.id, 'field' => 'email'),
+      hash_including('id' => phone_contact.id, 'field' => 'phone_number')
+    )
+  end
+
+  it 'finds a legacy phone variant and does not create another contact' do
+    existing = Contact.create!(name: 'Legacy phone', phone_number: '+557499879409')
+    Contact.where(id: existing.id).update_all(phone_number: '+5574999879409') # rubocop:disable Rails/SkipsModelValidations
+
+    expect do
+      post '/api/v1/contacts', params: { name: 'New', phone_number: '+557499879409' }, headers: headers, as: :json
+    end.not_to change(Contact, :count)
+
+    expect(response).to have_http_status(:unprocessable_entity)
+    expect(json_response.dig('error', 'details', 'contacts')).to include(hash_including('id' => existing.id, 'field' => 'phone_number'))
+  end
+
+  %w[identifier tax_id].each do |field|
+    it "identifies a contact with a duplicate #{field}" do
+      value = field == 'tax_id' ? '12345678901' : 'existing-identifier'
+      existing = Contact.create!(name: 'Existing', **{ field => value })
+
+      post '/api/v1/contacts', params: { name: 'New', **{ field => value } }, headers: headers, as: :json
+
+      expect(response).to have_http_status(:unprocessable_entity)
+      expect(json_response.dig('error', 'details', 'contacts')).to include(hash_including('id' => existing.id, 'field' => field))
+    end
+  end
+
+  it 'preserves the ordinary validation response for invalid nonduplicate data' do
+    post '/api/v1/contacts', params: { name: 'New', email: 'not-an-email' }, headers: headers, as: :json
+
+    expect(response).to have_http_status(:unprocessable_entity)
+    expect(json_response.dig('error', 'code')).to eq('VALIDATION_ERROR')
+  end
+
+  { 'email' => 'race@example.com', 'identifier' => 'race-id', 'tax_id' => '12345678901' }.each do |field, value|
+    it "identifies a #{field} conflict detected by the database after validation" do
+      existing = Contact.create!(name: 'Concurrent contact', **{ field => value })
+      allow(Contact).to receive(:all).and_call_original
+      allow(Contact.all).to receive(:new).and_wrap_original do |original, *args|
+        original.call(*args).tap { |contact| allow(contact).to receive(:valid?).and_return(true) }
+      end
+
+      expect do
+        post '/api/v1/contacts', params: { name: 'New', **{ field => value } }, headers: headers, as: :json
+      end.not_to change(Contact, :count)
+
+      expect(response).to have_http_status(:unprocessable_entity)
+      expect(json_response.dig('error', 'code')).to eq('RESOURCE_ALREADY_EXISTS')
+      expect(json_response.dig('error', 'details', 'contacts')).to include(
+        hash_including('id' => existing.id, 'field' => field)
+      )
+    end
+  end
+end
+
+RSpec.describe 'Duplicate contact permissions', type: :request do
+  let(:user) { User.create!(name: 'Contacts Test', email: "contacts-#{SecureRandom.hex(4)}@example.com") }
+  let(:permissions) { %w[contacts.create] }
+
+  before do
+    actor = user
+    allow(Api::BaseController).to receive(:before_action).and_call_original
+    allow_any_instance_of(Api::BaseController).to receive(:authenticate_request!) do # rubocop:disable RSpec/AnyInstance
+      Current.user = actor
+      Current.evo_permission_cache = {}
+    end
+    allow(EvoExtensionPoints::PermissionResolver).to receive(:allowed?) do |**arguments|
+      permissions.include?(arguments[:permission_key])
+    end
+  end
+
+  after { Current.reset }
+
+  it 'does not expose the existing contact to a user without read permission' do
+    Contact.create!(name: 'Private contact', email: 'private@example.com')
+
+    post '/api/v1/contacts', params: { name: 'New', email: 'private@example.com' }, as: :json
+
+    expect(response).to have_http_status(:unprocessable_entity)
+    expect(response.parsed_body.dig('error', 'code')).to eq('RESOURCE_ALREADY_EXISTS')
+    expect(response.parsed_body.dig('error', 'details', 'fields')).to include('email')
+    expect(response.parsed_body.dig('error', 'details', 'contacts')).to eq([])
+    expect(response.body).not_to include('Private contact')
+  end
+
+  it 'identifies the existing contact when the user also has read permission' do
+    permissions << 'contacts.read'
+    existing = Contact.create!(name: 'Visible contact', email: 'visible@example.com')
+
+    post '/api/v1/contacts', params: { name: 'New', email: 'visible@example.com' }, as: :json
+
+    expect(response).to have_http_status(:unprocessable_entity)
+    expect(response.parsed_body.dig('error', 'details', 'contacts')).to include(
+      hash_including('id' => existing.id, 'name' => 'Visible contact', 'field' => 'email')
+    )
+  end
+
+  it 'does not expose contact data for a database conflict without read permission' do
+    Contact.create!(name: 'Private contact', email: 'race@example.com')
+    allow(Contact).to receive(:all).and_call_original
+    allow(Contact.all).to receive(:new).and_wrap_original do |original, *args|
+      original.call(*args).tap { |contact| allow(contact).to receive(:valid?).and_return(true) }
+    end
+
+    post '/api/v1/contacts', params: { name: 'New', email: 'race@example.com' }, as: :json
+
+    expect(response).to have_http_status(:unprocessable_entity)
+    expect(response.parsed_body.dig('error', 'details', 'contacts')).to eq([])
+    expect(response.body).not_to include('Private contact')
+  end
+
+  it 'requires permission to create before checking for duplicate contacts' do
+    permissions.clear
+    Contact.create!(name: 'Private contact', email: 'private@example.com')
+
+    post '/api/v1/contacts', params: { name: 'New', email: 'private@example.com' }, as: :json
+
+    expect(response).to have_http_status(:forbidden)
+    expect(response.body).not_to include('Private contact')
+  end
 end
 
 RSpec.describe Api::V1::ContactsController, type: :controller do

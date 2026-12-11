@@ -122,7 +122,9 @@ module Ai
         else
           raise Invalid unless served_model == MODEL
         end
-        allowed_usage = @provider == 'openrouter' ? %w[input_tokens output_tokens cost] : %w[input_tokens output_tokens]
+        # OpenRouter may add billing metadata; only the validated token and cost
+        # fields are consumed. Never persist or rely on the additional fields.
+        allowed_usage = @provider == 'openrouter' ? %w[input_tokens output_tokens cost is_byok cost_details] : %w[input_tokens output_tokens]
         raise Invalid unless (usage.keys - allowed_usage).empty?
         raise Invalid unless usage['output_tokens'].is_a?(Integer) && usage['output_tokens'] >= 0
 

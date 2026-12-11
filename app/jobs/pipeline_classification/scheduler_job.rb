@@ -3,7 +3,7 @@ module PipelineClassification
     queue_as :pipeline_classification
     def perform
       now = Time.current
-      Evaluator.retire_orphans!
+      TransientBlockResumer.call(now: now)
       PipelineClassificationState.where('due_at <= ?', now).limit(100).find_each do |state|
         row = DebouncedClassifier.new(state: state, generation: state.generation, now: now).call
         EvaluateJob.perform_later(row.id) if row

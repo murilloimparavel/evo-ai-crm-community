@@ -27,9 +27,8 @@ module KnowledgeRuntime
 
     def self.matching_facts(context)
       entities = context.fetch(:entities)
-      entity_sql = entities.map { |entity| KnowledgeGraphFact.connection.quote(entity) }.join(', ')
       KnowledgeGraphFact.joins(knowledge_entry: { knowledge_base: :knowledge_agent_bindings })
-                        .select(fact_projection(entity_sql))
+                        .select(fact_projection(entities))
                         .where(knowledge_entries: { account_scope: context.fetch(:account_scope), status: 'published',
                                                     graph_index_status: 'indexed' })
                         .where(knowledge_bases: { account_scope: context.fetch(:account_scope), status: 'active' })
@@ -48,8 +47,7 @@ module KnowledgeRuntime
     end
     private_class_method :matching_facts
 
-    def self.fact_projection(entity_sql)
-      both_endpoint_match, specificity = projection_matches(entity_sql)
+    def self.fact_projection(entities)
       Arel.sql('DISTINCT ON (knowledge_entries.id) knowledge_graph_facts.*, ' \
                'knowledge_entries.id AS retrieval_entry_id, ' \
                'knowledge_entries.account_scope AS retrieval_account_scope, ' \
@@ -65,21 +63,15 @@ module KnowledgeRuntime
                'knowledge_bases.lock_version AS retrieval_base_version, ' \
                'knowledge_bases.knowledge_graph_provider AS retrieval_graph_provider, ' \
                'knowledge_bases.knowledge_graph_model AS retrieval_graph_model, ' \
-               "#{both_endpoint_match} AS retrieval_both_endpoint_match, " \
-               "#{specificity} AS retrieval_entity_specificity")
+               '(lower(knowledge_graph_facts.subject) IN (?) AND lower(knowledge_graph_facts.object) IN (?)) ' \
+               'AS retrieval_both_endpoint_match, ' \
+               'GREATEST(CASE WHEN lower(knowledge_graph_facts.subject) IN (?) ' \
+               'THEN char_length(knowledge_graph_facts.subject) ELSE 0 END, ' \
+               'CASE WHEN lower(knowledge_graph_facts.object) IN (?) ' \
+               'THEN char_length(knowledge_graph_facts.object) ELSE 0 END) AS retrieval_entity_specificity',
+               entities, entities, entities, entities)
     end
     private_class_method :fact_projection
-
-    def self.projection_matches(entity_sql)
-      both_endpoint_match = "(lower(knowledge_graph_facts.subject) IN (#{entity_sql}) AND " \
-                            "lower(knowledge_graph_facts.object) IN (#{entity_sql}))"
-      specificity = "GREATEST(CASE WHEN lower(knowledge_graph_facts.subject) IN (#{entity_sql}) " \
-                    'THEN char_length(knowledge_graph_facts.subject) ELSE 0 END, ' \
-                    "CASE WHEN lower(knowledge_graph_facts.object) IN (#{entity_sql}) " \
-                    'THEN char_length(knowledge_graph_facts.object) ELSE 0 END)'
-      [both_endpoint_match, specificity]
-    end
-    private_class_method :projection_matches
 
     def self.graph_candidates(context)
       facts = matching_facts(context)
@@ -88,18 +80,16 @@ module KnowledgeRuntime
       candidates = KnowledgeGraphFact.from("(#{inner_sql}) AS graph_candidates")
                                      .select('graph_candidates.*')
       if existing_ids.any?
-        quoted_ids = existing_ids.map { |id| KnowledgeGraphFact.connection.quote(id) }.join(', ')
-        candidates = candidates.order(Arel.sql('CASE WHEN graph_candidates.retrieval_entry_id IN ' \
-                                               "(#{quoted_ids}) THEN 0 ELSE 1 END ASC, " \
-                                               'graph_candidates.retrieval_both_endpoint_match DESC, ' \
-                                               'graph_candidates.retrieval_entity_specificity DESC, ' \
-                                               'graph_candidates.retrieval_updated_at DESC'))
+        candidates.order(Arel.sql('CASE WHEN graph_candidates.retrieval_entry_id IN ' \
+                                  '(?) THEN 0 ELSE 1 END ASC, ' \
+                                  'graph_candidates.retrieval_both_endpoint_match DESC, ' \
+                                  'graph_candidates.retrieval_entity_specificity DESC, ' \
+                                  'graph_candidates.retrieval_updated_at DESC', existing_ids))
       else
-        candidates = candidates.order(Arel.sql('graph_candidates.retrieval_both_endpoint_match DESC, ' \
-                                               'graph_candidates.retrieval_entity_specificity DESC, ' \
-                                               'graph_candidates.retrieval_updated_at DESC'))
+        candidates.order(Arel.sql('graph_candidates.retrieval_both_endpoint_match DESC, ' \
+                                  'graph_candidates.retrieval_entity_specificity DESC, ' \
+                                  'graph_candidates.retrieval_updated_at DESC'))
       end
-      candidates
     end
     private_class_method :graph_candidates
 

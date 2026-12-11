@@ -27,8 +27,12 @@ module Knowledge
       return @scope.none if candidates.empty?
 
       vector = "to_tsvector('portuguese', coalesce(title, '') || ' ' || coalesce(body, ''))"
-      matches = candidates.map { "#{vector} @@ plainto_tsquery('portuguese', ?)" }
-      relation = @scope.where(["(#{matches.join(' OR ')})", *candidates])
+      matches = candidates.map do |candidate|
+        term = Arel::Nodes::NamedFunction.new('plainto_tsquery', [Arel::Nodes.build_quoted('portuguese'),
+                                                                  Arel::Nodes.build_quoted(candidate)])
+        Arel::Nodes::InfixOperation.new('@@', Arel.sql(vector), term)
+      end
+      relation = @scope.where(matches.reduce { |left, right| left.or(right) })
 
       relation.order(Arel.sql(ranking_expression(candidates, vector))).limit(@limit)
     end

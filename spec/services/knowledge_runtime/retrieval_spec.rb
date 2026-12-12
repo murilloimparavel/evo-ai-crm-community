@@ -175,6 +175,29 @@ RSpec.describe KnowledgeRuntime::Retrieval do
     end
   end
 
+  it 'paginates past stale graph candidates to return the next current fact' do
+    current_entry = KnowledgeEntry.create!(account_scope: 'a', knowledge_base: base_a, title: 'Fonte atual',
+                                           body: 'Pereira opera no Centro.', content_type: 'company', status: 'published')
+    index_graph(current_entry, subject: 'Pereira', predicate: 'operates_in', object: 'Centro',
+                               evidence: 'Pereira opera no Centro.')
+
+    12.times do |index|
+      stale_entry = KnowledgeEntry.create!(account_scope: 'a', knowledge_base: base_a, title: "Fonte antiga #{index}",
+                                           body: 'Pereira opera no Centro.', content_type: 'company', status: 'published')
+      index_graph(stale_entry, subject: 'Pereira', predicate: 'operates_in', object: 'Centro',
+                               evidence: 'Pereira opera no Centro.')
+      stale_entry.update!(body: 'Pereira opera no Centro. Informação atualizada.')
+    end
+    bind(base_a, agent_id)
+
+    results = KnowledgeRuntime::GraphRetrieval.call(
+      account_scope: 'a', agent_id: agent_id, query: 'Pereira', limit: 1,
+      existing_entry_ids: [], additional_limit: 1
+    )
+
+    expect(results.map { |result| result[:id] }).to eq([current_entry.id])
+  end
+
   it 'keeps each one-hop fact tied to its own base and rechecks revoked bindings' do # rubocop:disable RSpec/ExampleLength, RSpec/MultipleExpectations
     first_article = KnowledgeEntry.create!(account_scope: 'a', knowledge_base: base_a, title: 'Registro A',
                                            body: 'Central fica na região de Bay.',

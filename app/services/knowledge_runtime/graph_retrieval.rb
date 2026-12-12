@@ -6,6 +6,8 @@ module KnowledgeRuntime
     MAX_SOURCE_BODY = 12_000
     MAX_QUERY_TOKENS = 32
     MAX_ENTITY_WORDS = 8
+    CANDIDATE_PAGE_SIZE = 50
+    MAX_CANDIDATES_SCANNED = 500
     FACT_PROJECTION = 'DISTINCT ON (knowledge_entries.id) knowledge_graph_facts.*, ' \
                       'knowledge_entries.id AS retrieval_entry_id, ' \
                       'knowledge_entries.account_scope AS retrieval_account_scope, ' \
@@ -41,7 +43,16 @@ module KnowledgeRuntime
       context = { account_scope: account_scope, agent_id: agent_id, entities: entities, existing_ids: existing_ids }
       candidates = graph_candidates(context)
       profile_cache = {}
-      candidates.limit(source_limit).filter_map { |fact| build_result(fact, entities, profile_cache) }
+      results = []
+      offset = 0
+      while offset < MAX_CANDIDATES_SCANNED && results.length < source_limit
+        page = candidates.offset(offset).limit([CANDIDATE_PAGE_SIZE, MAX_CANDIDATES_SCANNED - offset].min).to_a
+        break if page.empty?
+
+        results.concat(page.filter_map { |fact| build_result(fact, entities, profile_cache) })
+        offset += page.length
+      end
+      results.first(source_limit)
     end
 
     # rubocop:enable Metrics/ParameterLists
@@ -84,11 +95,13 @@ module KnowledgeRuntime
                                   '(?) THEN 0 ELSE 1 END ASC, ' \
                                   'graph_candidates.retrieval_both_endpoint_match DESC, ' \
                                   'graph_candidates.retrieval_entity_specificity DESC, ' \
-                                  'graph_candidates.retrieval_updated_at DESC', existing_ids))
+                                  'graph_candidates.retrieval_updated_at DESC, ' \
+                                  'graph_candidates.retrieval_entry_id, graph_candidates.id', existing_ids))
       else
         candidates.order(Arel.sql('graph_candidates.retrieval_both_endpoint_match DESC, ' \
                                   'graph_candidates.retrieval_entity_specificity DESC, ' \
-                                  'graph_candidates.retrieval_updated_at DESC'))
+                                  'graph_candidates.retrieval_updated_at DESC, ' \
+                                  'graph_candidates.retrieval_entry_id, graph_candidates.id'))
       end
     end
     private_class_method :graph_candidates

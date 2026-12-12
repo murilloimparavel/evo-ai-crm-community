@@ -60,7 +60,8 @@ RSpec.describe 'Signed response provenance' do
       'KNOWLEDGE_RUNTIME_GRANT_AUDIENCE' => 'knowledge', 'KNOWLEDGE_RUNTIME_GRANT_KID' => 'test',
       'KNOWLEDGE_RUNTIME_GRANT_PRIVATE_KEY' => key.to_pem, 'KNOWLEDGE_RUNTIME_HISTORY_PUBLIC_KEYS' => '{}',
       'KNOWLEDGE_RESPONSE_PROVENANCE_ENABLED' => 'true', 'KNOWLEDGE_EXECUTOR_ISSUER' => 'processor',
-      'KNOWLEDGE_EXECUTOR_PUBLIC_KEY' => executor_key.public_key.to_pem, 'BOT_RUNTIME_SECRET' => secret }
+      'KNOWLEDGE_EXECUTOR_PUBLIC_KEY' => executor_key.public_key.to_pem, 'BOT_RUNTIME_SECRET' => secret,
+      'KNOWLEDGE_RUNTIME_REPLAY_ENABLED' => 'true', 'KNOWLEDGE_RUNTIME_REPLAY_TOKEN' => secret }
   end
 
   def grant_for(event)
@@ -106,6 +107,83 @@ RSpec.describe 'Signed response provenance' do
     expect(KnowledgeResponseProvenance.find_by!(message_id: delivered.id)).not_to be_reusable
     event = conversation.messages.create!(inbox: inbox, message_type: :incoming, content: 'Consulte novamente', created_at: 2.seconds.ago)
     expect(read_history(grant_for(event)).none? { |turn| turn['text'] == body }).to be(true)
+  end
+
+  it 'authorizes an undelivered replay proof and does not create a message' do
+    token = response_proof(body, reusable: false, sources: sources)
+    headers = { 'X-Knowledge-Replay-Token' => secret, 'X-Knowledge-Grant' => grant,
+                'X-Knowledge-Executor' => token }
+
+    post '/internal/knowledge_runtime/replay-check', params: { content: body }, headers: headers, as: :json
+
+    expect(response).to have_http_status(:ok)
+    expect(response.parsed_body).to eq('valid' => true)
+    expect(response.headers['Cache-Control']).to include('no-store')
+    expect(conversation.messages.outgoing.where(content: body)).to be_empty
+  end
+
+  it 'authorizes replay content larger than 64 KiB' do
+    content = 'A' * 65_537
+    token = response_proof(content, reusable: false, sources: [])
+    headers = { 'X-Knowledge-Replay-Token' => secret, 'X-Knowledge-Grant' => grant,
+                'X-Knowledge-Executor' => token }
+
+    post '/internal/knowledge_runtime/replay-check', params: { content: content }, headers: headers, as: :json
+
+    expect(response).to have_http_status(:ok)
+    expect(response.parsed_body).to eq('valid' => true)
+  end
+
+  it 'authorizes empty replay content as the original flow does' do
+    content = ''
+    token = response_proof(content, reusable: false, sources: [])
+    headers = { 'X-Knowledge-Replay-Token' => secret, 'X-Knowledge-Grant' => grant,
+                'X-Knowledge-Executor' => token }
+
+    post '/internal/knowledge_runtime/replay-check', params: { content: content }, headers: headers, as: :json
+
+    expect(response).to have_http_status(:ok)
+    expect(response.parsed_body).to eq('valid' => true)
+  end
+
+  it 'rejects an empty-source replay when the current grant has knowledge disabled' do
+    KnowledgeRuntime::BindingSet.replace!(account_scope: 'community', agent_id: root_id, base_ids: [],
+                                          expected_revision: 1, user_id: SecureRandom.uuid)
+    token = response_proof(body, reusable: false, profile_revision: 2, sources: [])
+    headers = { 'X-Knowledge-Replay-Token' => secret, 'X-Knowledge-Grant' => grant,
+                'X-Knowledge-Executor' => token }
+
+    post '/internal/knowledge_runtime/replay-check', params: { content: body }, headers: headers, as: :json
+
+    expect(response).to have_http_status(:forbidden)
+    expect(conversation.messages.outgoing.where(content: body)).to be_empty
+  end
+
+  it 'rejects a replay proof with a non-UUID jti' do
+    token = response_proof(body, reusable: false, jti: 'invalid-id', sources: [])
+    headers = { 'X-Knowledge-Replay-Token' => secret, 'X-Knowledge-Grant' => grant,
+                'X-Knowledge-Executor' => token }
+
+    post '/internal/knowledge_runtime/replay-check', params: { content: body }, headers: headers, as: :json
+
+    expect(response).to have_http_status(:forbidden)
+  end
+
+  it 'rejects unauthorized, changed-content, and revoked-source replay checks' do
+    token = response_proof(body, reusable: false, sources: sources)
+    headers = { 'X-Knowledge-Replay-Token' => secret, 'X-Knowledge-Grant' => grant,
+                'X-Knowledge-Executor' => token }
+    post '/internal/knowledge_runtime/replay-check', params: { content: body }, headers: headers.except('X-Knowledge-Replay-Token'), as: :json
+    expect(response).to have_http_status(:unauthorized)
+
+    post '/internal/knowledge_runtime/replay-check', params: { content: 'Alterado' }, headers: headers, as: :json
+    expect(response).to have_http_status(:forbidden)
+
+    KnowledgeRuntime::BindingSet.replace!(account_scope: 'community', agent_id: root_id, base_ids: [],
+                                          expected_revision: 1, user_id: SecureRandom.uuid)
+    post '/internal/knowledge_runtime/replay-check', params: { content: body }, headers: headers, as: :json
+    expect(response).to have_http_status(:forbidden)
+    expect(conversation.messages.outgoing.where(content: body)).to be_empty
   end
 
   it 'rejects a reusable claim for external live results and nonboolean reuse flags' do

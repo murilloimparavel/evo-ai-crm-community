@@ -4,6 +4,7 @@ Rails.application.routes.draw do
   post '/internal/knowledge_runtime/identity', to: 'knowledge_runtime_grants#identity'
   post '/internal/knowledge_runtime/history', to: 'knowledge_runtime_history#create'
   post '/internal/knowledge_runtime/retrieve', to: 'knowledge_runtime_retrieval#create'
+  post '/internal/knowledge_runtime/replay-check', to: 'knowledge_runtime_replay_checks#create'
   get '/health/live', to: 'health#live'
   get '/health/ready', to: 'health#ready'
   get '/metrics', to: 'health#metrics'

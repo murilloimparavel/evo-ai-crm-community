@@ -25,7 +25,9 @@ After a definition has been submitted, its name, language, category, components,
 
 ## Current limits
 
-The editor supports text header/body/footer and existing button types. Variables are supported in the body, require an explicit example, and positional markers must be consecutive from `{{1}}`; named and positional markers cannot be mixed. Dynamic URL-button variables are rejected because the outbound payload contract is not implemented. Media headers and authentication/OTP are not offered in this flow because their complete Meta upload/example and outbound send contracts are not implemented here. Publishing requires an already configured Cloud channel for each WABA. No Meta integration test should use a customer recipient.
+The editor supports text header/body/footer and existing button types. Variables are supported in the body, require an explicit example before publication, and positional markers must be consecutive from `{{1}}`; named and positional markers cannot be mixed. Named markers use letters, numbers, and underscores, starting with a letter or underscore. Variables in headers and footers are rejected. Dynamic URL-button variables are rejected because the outbound payload contract is not implemented. Media headers and authentication/OTP are not offered in this flow because their complete Meta upload/example and outbound send contracts are not implemented here. Buttons require a label and their URL/phone destination; at most three are accepted. Publishing requires an already configured Cloud channel for each WABA. No Meta integration test should use a customer recipient.
+
+The Cloud editor validates the definition name, supported header format, placeholders, button fields, and body length before sending the create/update request. A failed save keeps the editor open with its input. Publication results are evaluated per WABA: `pending` means Meta received a request still awaiting review, `failed` means the operation failed, and `submission_unknown` means Meta may have accepted a request. For `submission_unknown`, sync the WABA catalog before retrying; never blindly repeat the submission.
 
 ## Verification runbook
 

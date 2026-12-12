@@ -456,6 +456,7 @@ RSpec.describe Whatsapp::SendOnWhatsappService do
         templates = object_double(MessageTemplate.none, active: active_templates)
         allow(channel).to receive(:message_templates).and_return(templates)
         allow(provider_service).to receive(:send_template).and_return(nil)
+        allow(conversation).to receive(:can_reply?).and_return(true)
         status_service = instance_double(Messages::StatusUpdateService, perform: true)
 
         expect(Messages::StatusUpdateService).to receive(:new).with(

@@ -248,6 +248,15 @@ class Api::V1::ContactsController < Api::V1::BaseController
       message: 'Contact created successfully',
       status: :created
     )
+  rescue ActiveRecord::RecordInvalid => e
+    raise unless e.record.equal?(@contact)
+
+    fields = duplicate_validation_fields
+    raise if fields.empty?
+
+    render_duplicate_contact_error(fields)
+  rescue ActiveRecord::RecordNotUnique => e
+    render_database_duplicate_contact_error(e)
   end
 
   def update
@@ -385,6 +394,61 @@ class Api::V1::ContactsController < Api::V1::BaseController
   end
 
   private
+
+  def render_duplicate_contact_error(fields)
+    matches = readable_contact_matches(fields)
+    error_response(ApiErrorCodes::RESOURCE_ALREADY_EXISTS, 'Contact already exists',
+                   details: { fields: fields, contacts: matches }, status: :unprocessable_entity)
+  end
+
+  def duplicate_validation_fields
+    %i[email identifier phone_number tax_id].select do |field|
+      @contact.errors.details[field].any? { |error| error[:error] == :taken }
+    end
+  end
+
+  def render_database_duplicate_contact_error(error)
+    field = duplicate_field_for_constraint(error)
+    raise unless field && @contact && @contact.public_send(field).present?
+
+    render_duplicate_contact_error([field])
+  end
+
+  def duplicate_field_for_constraint(error)
+    return unless error.cause.is_a?(PG::UniqueViolation)
+
+    constraint = error.cause.result&.error_field(PG::Result::PG_DIAG_CONSTRAINT_NAME)
+    {
+      'uniq_email_per_account_contact' => :email,
+      'uniq_identifier_per_account_contact' => :identifier,
+      'index_contacts_on_tax_id' => :tax_id
+    }[constraint]
+  end
+
+  def readable_contact_matches(fields)
+    return [] unless Current.service_authenticated == true || can_perform_action?('contacts', 'read')
+
+    fields.flat_map { |field| contacts_matching_duplicate_field(field) }
+  end
+
+  def contacts_matching_duplicate_field(field)
+    value = @contact.public_send(field)
+    duplicate_contact_scope(field, value).map do |contact|
+      { id: contact.id, name: contact.name, field: field }
+    end
+  end
+
+  def duplicate_contact_scope(field, value)
+    case field
+    when :phone_number
+      variants = Whatsapp::PhoneNumberNormalizer.search_variants(value).map { |variant| variant.start_with?('+') ? variant : "+#{variant}" }
+      Contact.where(phone_number: variants)
+    when :email
+      Contact.where('LOWER(email) = ?', value.downcase)
+    else
+      Contact.where(field => value)
+    end
+  end
 
   # Cache key for contacts count, varies by query parameters that affect listable contacts
   def cache_key_for_contacts_count

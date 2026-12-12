@@ -50,8 +50,16 @@ module KnowledgeRuntime
       issuer, audience = issuance
       conversation, message, bot = records
       now = Time.now.to_i
+      account_scope = community_account_scope!
+      knowledge_enabled = KnowledgeAgentBinding.joins(:knowledge_base).exists?(
+        account_scope: account_scope,
+        external_agent_id: root,
+        enabled: true,
+        knowledge_bases: { account_scope: account_scope, status: 'active' }
+      )
       { iss: issuer, aud: audience, iat: now, exp: now + TTL, jti: SecureRandom.uuid,
-        account_scope: community_account_scope!, conversation_id: conversation.id.to_s, inbox_id: conversation.inbox_id.to_s,
+        account_scope: account_scope, knowledge_enabled: knowledge_enabled,
+        conversation_id: conversation.id.to_s, inbox_id: conversation.inbox_id.to_s,
         contact_id: conversation.contact_id.to_s,
         bot_id: bot.id.to_s, root_agent_id: root, event_id: message.id.to_s }
     end

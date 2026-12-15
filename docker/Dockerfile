@@ -89,6 +89,7 @@ RUN mkdir -p /app/log
 RUN if [ "$RAILS_ENV" = "production" ]; then \
   find spec -mindepth 1 -maxdepth 1 ! -name support -exec rm -rf {} + && \
   find spec/support -mindepth 1 -maxdepth 1 ! -name extension_consumer_stub -exec rm -rf {} + && \
+  rm -rf /gems/ruby/3.4.0/gems/web-push-3.0.1/spec && \
   rm -rf node_modules tmp/cache; \
   fi
 

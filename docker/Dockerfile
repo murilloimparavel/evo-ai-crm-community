@@ -96,8 +96,9 @@ RUN if [ "$RAILS_ENV" = "production" ]; then \
 ARG GIT_SHA="unknown"
 RUN echo "${GIT_SHA}" > /app/.git_sha
 
-# Remove unnecessary files
+# Remove unnecessary files, including web-push test fixtures with sample keys.
 RUN rm -rf /gems/ruby/3.4.0/cache/*.gem \
+  && rm -rf /gems/ruby/3.4.0/gems/web-push-*/spec \
   && find /gems/ruby/3.4.0/gems/ \( -name "*.c" -o -name "*.o" \) -delete \
   && rm -rf .git \
   && rm .gitignore

@@ -89,7 +89,6 @@ RUN mkdir -p /app/log
 RUN if [ "$RAILS_ENV" = "production" ]; then \
   find spec -mindepth 1 -maxdepth 1 ! -name support -exec rm -rf {} + && \
   find spec/support -mindepth 1 -maxdepth 1 ! -name extension_consumer_stub -exec rm -rf {} + && \
-  rm -rf /gems/ruby/3.4.0/gems/web-push-3.0.1/spec && \
   rm -rf node_modules tmp/cache; \
   fi
 
@@ -97,8 +96,9 @@ RUN if [ "$RAILS_ENV" = "production" ]; then \
 ARG GIT_SHA="unknown"
 RUN echo "${GIT_SHA}" > /app/.git_sha
 
-# Remove unnecessary files
+# Remove unnecessary files, including web-push test fixtures with sample keys.
 RUN rm -rf /gems/ruby/3.4.0/cache/*.gem \
+  && rm -rf /gems/ruby/3.4.0/gems/web-push-*/spec \
   && find /gems/ruby/3.4.0/gems/ \( -name "*.c" -o -name "*.o" \) -delete \
   && rm -rf .git \
   && rm .gitignore

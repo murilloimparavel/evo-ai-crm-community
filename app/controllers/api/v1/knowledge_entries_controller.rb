@@ -9,7 +9,7 @@ class Api::V1::KnowledgeEntriesController < Api::V1::BaseController
 
   # Keep the existing account-scoped list and category filters.
   def index # rubocop:disable Metrics/AbcSize
-    entries = scoped_entries.order(updated_at: :desc)
+    entries = scoped_entries.includes(:knowledge_base).order(updated_at: :desc)
     entries = entries.where(knowledge_base_id: params[:knowledge_base_id]) if params[:knowledge_base_id].present?
     entries = entries.where(status: params[:status]) if KnowledgeEntry::STATUSES.include?(params[:status])
     entries = entries.where(content_type: params[:content_type]) if KnowledgeEntry::CONTENT_TYPES.include?(params[:content_type])
@@ -50,8 +50,6 @@ class Api::V1::KnowledgeEntriesController < Api::V1::BaseController
       next forbidden unless target
 
       requested_status = attributes[:status].presence || @entry.status
-      next forbidden if requested_status == 'published' && !target.legacy_default?
-
       if requested_status != @entry.status
         next forbidden unless administrator? && KnowledgeEntry::STATUSES.include?(requested_status) &&
                               has_user_permission?(Current.user.id, 'ai_knowledge.publish')
@@ -71,7 +69,7 @@ class Api::V1::KnowledgeEntriesController < Api::V1::BaseController
   def publish
     @entry.with_lock do
       target = KnowledgeBase.lock.find_by(id: @entry.knowledge_base_id, account_scope: current_scope, status: 'active')
-      next forbidden unless administrator? && target&.legacy_default?
+      next forbidden unless administrator? && target
 
       @entry.update!(status: 'published', published_at: Time.current, updated_by_id: Current.user&.id)
     end
@@ -140,6 +138,8 @@ class Api::V1::KnowledgeEntriesController < Api::V1::BaseController
   end
 
   def editable?(entry)
+    return can_manage_publication? if entry.status == 'published'
+
     administrator? || (entry.status == 'draft' && entry.created_by_id == Current.user&.id)
   end
 
@@ -152,12 +152,17 @@ class Api::V1::KnowledgeEntriesController < Api::V1::BaseController
                                                                              tags: [])
   end
 
+  def can_manage_publication?
+    return @can_manage_publication if defined?(@can_manage_publication)
+
+    @can_manage_publication = administrator? && has_user_permission?(Current.user.id, 'ai_knowledge.publish')
+  end
+
   def entry_data(entry)
-    can_manage_publication = administrator? && has_user_permission?(Current.user.id, 'ai_knowledge.publish')
     entry.attributes.slice('id', 'title', 'body', 'content_type', 'tags', 'source', 'status',
                            'created_at', 'updated_at', 'published_at', 'created_by_id', 'updated_by_id', 'knowledge_base_id')
          .merge('can_edit' => editable?(entry),
-                'can_publish' => (can_manage_publication && entry.knowledge_base&.legacy_default? && entry.knowledge_base.status == 'active') == true,
-                'can_archive' => !!can_manage_publication)
+                'can_publish' => (can_manage_publication? && entry.knowledge_base&.status == 'active') == true,
+                'can_archive' => can_manage_publication? || false)
   end
 end

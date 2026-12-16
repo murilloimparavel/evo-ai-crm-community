@@ -77,7 +77,7 @@ module KnowledgeRuntime
 
       options = { algorithm: 'RS256', iss: ENV.fetch('KNOWLEDGE_RUNTIME_GRANT_ISSUER'), verify_iss: true,
                   aud: ENV.fetch('KNOWLEDGE_RUNTIME_GRANT_AUDIENCE'), verify_aud: true,
-                  required_claims: %w[iss aud iat exp jti request_sha256] + FIELDS }
+                  required_claims: %w[iss aud iat exp jti request_sha256 knowledge_enabled] + FIELDS }
       claims = JWT.decode(token, verification_key(header['kid']), true, options).first
       validate_claims!(claims)
       revalidate_claims!(claims, options)
@@ -96,7 +96,8 @@ module KnowledgeRuntime
     def self.validate_claims!(claims)
       raise Denied unless claims['iat'].is_a?(Integer) && claims['exp'].is_a?(Integer) &&
                           (1..60).cover?(claims['exp'] - claims['iat']) &&
-                          claims['request_sha256'].to_s.match?(/\A[0-9a-f]{64}\z/)
+                          claims['request_sha256'].to_s.match?(/\A[0-9a-f]{64}\z/) &&
+                          [true, false].include?(claims['knowledge_enabled'])
     end
 
     def self.revalidate_claims!(claims, options)
@@ -104,7 +105,8 @@ module KnowledgeRuntime
                                 bot_id: claims['bot_id'], request_sha256: claims['request_sha256'])
       current_key = OpenSSL::PKey::RSA.new(ENV.fetch('KNOWLEDGE_RUNTIME_GRANT_PRIVATE_KEY')).public_key
       current = JWT.decode(fresh, current_key, true, options).first
-      raise Denied unless FIELDS.all? { |field| claims[field] == current[field] }
+      raise Denied unless FIELDS.all? { |field| claims[field] == current[field] } &&
+                          claims['knowledge_enabled'] == current['knowledge_enabled']
     end
 
     # Optional JSON map of trusted key IDs to PEM-encoded public keys permits

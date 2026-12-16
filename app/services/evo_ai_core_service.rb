@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require 'cgi'
+
 class EvoAiCoreService
   include HTTParty
 
@@ -10,7 +12,6 @@ class EvoAiCoreService
     def build_headers(request_headers = nil)
       # Get current user from thread context or MCP thread storage
       current_user = Current.user || Thread.current[:mcp_authenticated_user]
-
 
       headers = {
         'Content-Type' => 'application/json',
@@ -26,8 +27,8 @@ class EvoAiCoreService
             headers_hash = request_headers.env
 
             # Pass through OAuth headers
-            ['Authorization', 'X-User-Id'].each do |header|
-              value = headers_hash[header] || headers_hash[header.upcase] || headers_hash["HTTP_#{header.upcase.gsub('-', '_')}"]
+            %w[Authorization X-User-Id].each do |header|
+              value = headers_hash[header] || headers_hash[header.upcase] || headers_hash["HTTP_#{header.upcase.tr('-', '_')}"]
               headers[header] = value if value.present?
             end
 
@@ -90,13 +91,13 @@ class EvoAiCoreService
 
     # Agents endpoints (Core AI Service)
     def list_agents(params = {}, request_headers = nil)
-      url = "/api/v1/agents"
+      url = '/api/v1/agents'
       Rails.logger.info "EvoAiCoreService.list_agents - Params: #{params}"
 
       response = get(url, {
-        query: params,
-        headers: build_headers(request_headers)
-      })
+                       query: params,
+                       headers: build_headers(request_headers)
+                     })
 
       Rails.logger.info "EvoAiCoreService.list_agents - Response code: #{response.code}, Body: #{response.body[0..500]}"
       handle_response(response)
@@ -105,304 +106,312 @@ class EvoAiCoreService
     def get_agent(agent_id, request_headers = nil)
       url = "/api/v1/agents/#{agent_id}"
       response = get(url, {
-        headers: build_headers(request_headers)
-      })
+                       headers: build_headers(request_headers)
+                     })
       handle_response(response)
     end
 
     def create_agent(agent_data, request_headers = nil)
-      url = "/api/v1/agents"
+      url = '/api/v1/agents'
       response = post(url, {
-        body: agent_data.to_json,
-        headers: build_headers(request_headers)
-      })
+                        body: agent_data.to_json,
+                        headers: build_headers(request_headers)
+                      })
       handle_response(response)
     end
 
     def update_agent(agent_id, agent_data, request_headers = nil)
       url = "/api/v1/agents/#{agent_id}"
       response = put(url, {
-        body: agent_data.to_json,
-        headers: build_headers(request_headers)
-      })
+                       body: agent_data.to_json,
+                       headers: build_headers(request_headers)
+                     })
       handle_response(response)
     end
 
     def delete_agent(agent_id, request_headers = nil)
       url = "/api/v1/agents/#{agent_id}"
       response = delete(url, {
-        headers: build_headers(request_headers)
-      })
+                          headers: build_headers(request_headers)
+                        })
       handle_response(response)
     end
 
     def sync_evolution_bot(agent_id, request_headers = nil)
       url = "/api/v1/agents/#{agent_id}/sync_evolution"
       response = post(url, {
-        body: {}.to_json,
-        headers: build_headers(request_headers)
-      })
+                        body: {}.to_json,
+                        headers: build_headers(request_headers)
+                      })
       handle_response(response)
     end
 
     def assign_folder(agent_id, folder_id)
       url = "/api/v1/ai_agents/#{agent_id}/assign_folder"
       response = put(url, {
-        body: { folder_id: folder_id }.to_json,
-        headers: legacy_headers
-      })
+                       body: { folder_id: folder_id }.to_json,
+                       headers: legacy_headers
+                     })
       handle_response(response)
     end
 
     def get_share_agent(agent_id)
       url = "/api/v1/ai_agents/#{agent_id}/share"
       response = get(url, {
-        headers: legacy_headers
-      })
+                       headers: legacy_headers
+                     })
       handle_response(response)
     end
 
     def get_shared_agent(agent_id)
       url = "/api/v1/ai_agents/#{agent_id}/shared"
       response = get(url, {
-        headers: legacy_headers
-      })
+                       headers: legacy_headers
+                     })
       handle_response(response)
     end
 
     # Folders endpoints (using Core AI Service)
     def list_folders(params = {}, request_headers = nil)
-      url = "/api/v1/folders"
+      url = '/api/v1/folders'
       response = get(url, {
-        query: params,
-        headers: build_headers(request_headers)
-      })
+                       query: params,
+                       headers: build_headers(request_headers)
+                     })
       handle_response(response)
     end
 
     def get_folder(folder_id, request_headers = nil)
       url = "/api/v1/folders/#{folder_id}"
       response = get(url, {
-        headers: build_headers(request_headers)
-      })
+                       headers: build_headers(request_headers)
+                     })
       handle_response(response)
     end
 
     def create_folder(folder_data, request_headers = nil)
-      url = "/api/v1/folders"
+      url = '/api/v1/folders'
       response = post(url, {
-        body: folder_data.to_json,
-        headers: build_headers(request_headers)
-      })
+                        body: folder_data.to_json,
+                        headers: build_headers(request_headers)
+                      })
       handle_response(response)
     end
 
     def update_folder(folder_id, folder_data, request_headers = nil)
       url = "/api/v1/folders/#{folder_id}"
       response = put(url, {
-        body: folder_data.to_json,
-        headers: build_headers(request_headers)
-      })
+                       body: folder_data.to_json,
+                       headers: build_headers(request_headers)
+                     })
       handle_response(response)
     end
 
     def delete_folder(folder_id, request_headers = nil)
       url = "/api/v1/folders/#{folder_id}"
       response = delete(url, {
-        headers: build_headers(request_headers)
-      })
+                          headers: build_headers(request_headers)
+                        })
       handle_response(response)
     end
 
     # API Keys endpoints (using Core AI Service)
     def list_api_keys(params = {}, request_headers = nil)
-      url = "/api/v1/agents/apikeys"
+      url = '/api/v1/agents/apikeys'
       response = get(url, {
-        query: params,
-        headers: build_headers(request_headers)
-      })
+                       query: params,
+                       headers: build_headers(request_headers)
+                     })
       handle_response(response)
     end
 
     def get_api_key(key_id, request_headers = nil)
       url = "/api/v1/agents/apikeys/#{key_id}"
       response = get(url, {
-        headers: build_headers(request_headers)
-      })
+                       headers: build_headers(request_headers)
+                     })
+      handle_response(response)
+    end
+
+    def list_api_key_models(key_id, request_headers = nil)
+      url = "/api/v1/agents/apikeys/#{CGI.escape(key_id.to_s)}/models"
+      response = get(url, {
+                       headers: build_headers(request_headers)
+                     })
       handle_response(response)
     end
 
     def create_api_key(api_key_data, request_headers = nil)
-      url = "/api/v1/agents/apikeys"
+      url = '/api/v1/agents/apikeys'
       response = post(url, {
-        body: api_key_data.to_json,
-        headers: build_headers(request_headers)
-      })
+                        body: api_key_data.to_json,
+                        headers: build_headers(request_headers)
+                      })
       handle_response(response)
     end
 
     def update_api_key(key_id, api_key_data, request_headers = nil)
       url = "/api/v1/agents/apikeys/#{key_id}"
       response = put(url, {
-        body: api_key_data.to_json,
-        headers: build_headers(request_headers)
-      })
+                       body: api_key_data.to_json,
+                       headers: build_headers(request_headers)
+                     })
       handle_response(response)
     end
 
     def delete_api_key(key_id, request_headers = nil)
       url = "/api/v1/agents/apikeys/#{key_id}"
       response = delete(url, {
-        headers: build_headers(request_headers)
-      })
+                          headers: build_headers(request_headers)
+                        })
       handle_response(response)
     end
 
     # MCP Servers endpoints (using Core AI Service)
     def list_mcp_servers(params = {}, request_headers = nil)
-      url = "/api/v1/mcp-servers"
+      url = '/api/v1/mcp-servers'
       response = get(url, {
-        query: params,
-        headers: build_headers(request_headers)
-      })
+                       query: params,
+                       headers: build_headers(request_headers)
+                     })
       handle_response(response)
     end
 
     def get_mcp_server(server_id, request_headers = nil)
       url = "/api/v1/mcp-servers/#{server_id}"
       response = get(url, {
-        headers: build_headers(request_headers)
-      })
+                       headers: build_headers(request_headers)
+                     })
       handle_response(response)
     end
 
     def create_mcp_server(server_data, request_headers = nil)
-      url = "/api/v1/mcp-servers"
+      url = '/api/v1/mcp-servers'
       response = post(url, {
-        body: server_data.to_json,
-        headers: build_headers(request_headers)
-      })
+                        body: server_data.to_json,
+                        headers: build_headers(request_headers)
+                      })
       handle_response(response)
     end
 
     def update_mcp_server(server_id, server_data, request_headers = nil)
       url = "/api/v1/mcp-servers/#{server_id}"
       response = put(url, {
-        body: server_data.to_json,
-        headers: build_headers(request_headers)
-      })
+                       body: server_data.to_json,
+                       headers: build_headers(request_headers)
+                     })
       handle_response(response)
     end
 
     def delete_mcp_server(server_id, request_headers = nil)
       url = "/api/v1/mcp-servers/#{server_id}"
       response = delete(url, {
-        headers: build_headers(request_headers)
-      })
+                          headers: build_headers(request_headers)
+                        })
       handle_response(response)
     end
 
     # Custom Tools endpoints (using Core AI Service)
     def list_custom_tools(params = {}, request_headers = nil)
-      url = "/api/v1/custom-tools"
+      url = '/api/v1/custom-tools'
       response = get(url, {
-        query: params,
-        headers: build_headers(request_headers)
-      })
+                       query: params,
+                       headers: build_headers(request_headers)
+                     })
       handle_response(response)
     end
 
     def get_custom_tool(tool_id, request_headers = nil)
       url = "/api/v1/custom-tools/#{tool_id}"
       response = get(url, {
-        headers: build_headers(request_headers)
-      })
+                       headers: build_headers(request_headers)
+                     })
       handle_response(response)
     end
 
     def create_custom_tool(tool_data, request_headers = nil)
-      url = "/api/v1/custom-tools"
+      url = '/api/v1/custom-tools'
       response = post(url, {
-        body: tool_data.to_json,
-        headers: build_headers(request_headers)
-      })
+                        body: tool_data.to_json,
+                        headers: build_headers(request_headers)
+                      })
       handle_response(response)
     end
 
     def update_custom_tool(tool_id, tool_data, request_headers = nil)
       url = "/api/v1/custom-tools/#{tool_id}"
       response = put(url, {
-        body: tool_data.to_json,
-        headers: build_headers(request_headers)
-      })
+                       body: tool_data.to_json,
+                       headers: build_headers(request_headers)
+                     })
       handle_response(response)
     end
 
     def delete_custom_tool(tool_id, request_headers = nil)
       url = "/api/v1/custom-tools/#{tool_id}"
       response = delete(url, {
-        headers: build_headers(request_headers)
-      })
+                          headers: build_headers(request_headers)
+                        })
       handle_response(response)
     end
 
     def test_custom_tool(tool_id, request_headers = nil)
       url = "/api/v1/custom-tools/#{tool_id}/test"
       response = get(url, {
-        headers: build_headers(request_headers)
-      })
+                       headers: build_headers(request_headers)
+                     })
       handle_response(response)
     end
 
     # Custom MCP Servers endpoints (using Core AI Service)
     def list_custom_mcp_servers(params = {}, request_headers = nil)
-      url = "/api/v1/custom-mcp-servers"
+      url = '/api/v1/custom-mcp-servers'
       response = get(url, {
-        query: params,
-        headers: build_headers(request_headers)
-      })
+                       query: params,
+                       headers: build_headers(request_headers)
+                     })
       handle_response(response)
     end
 
     def get_custom_mcp_server(server_id, request_headers = nil)
       url = "/api/v1/custom-mcp-servers/#{server_id}"
       response = get(url, {
-        headers: build_headers(request_headers)
-      })
+                       headers: build_headers(request_headers)
+                     })
       handle_response(response)
     end
 
     def create_custom_mcp_server(server_data, request_headers = nil)
-      url = "/api/v1/custom-mcp-servers"
+      url = '/api/v1/custom-mcp-servers'
       response = post(url, {
-        body: server_data.to_json,
-        headers: build_headers(request_headers)
-      })
+                        body: server_data.to_json,
+                        headers: build_headers(request_headers)
+                      })
       handle_response(response)
     end
 
     def update_custom_mcp_server(server_id, server_data, request_headers = nil)
       url = "/api/v1/custom-mcp-servers/#{server_id}"
       response = put(url, {
-        body: server_data.to_json,
-        headers: build_headers(request_headers)
-      })
+                       body: server_data.to_json,
+                       headers: build_headers(request_headers)
+                     })
       handle_response(response)
     end
 
     def delete_custom_mcp_server(server_id, request_headers = nil)
       url = "/api/v1/custom-mcp-servers/#{server_id}"
       response = delete(url, {
-        headers: build_headers(request_headers)
-      })
+                          headers: build_headers(request_headers)
+                        })
       handle_response(response)
     end
 
     def test_custom_mcp_server(server_id, request_headers = nil)
       url = "/api/v1/custom-mcp-servers/#{server_id}/test"
       response = get(url, {
-        headers: build_headers(request_headers)
-      })
+                       headers: build_headers(request_headers)
+                     })
       handle_response(response)
     end
   end

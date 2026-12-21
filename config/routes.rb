@@ -137,6 +137,7 @@ Rails.application.routes.draw do
             post :retry
           end
         end
+        post 'assignments/claim', to: 'conversations/assignments#claim'
         resources :assignments, only: [:create], controller: 'conversations/assignments'
         resources :labels, only: [:create, :index], controller: 'conversations/labels'
         resource :participants, only: [:show, :create, :update, :destroy], controller: 'conversations/participants'

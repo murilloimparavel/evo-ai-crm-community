@@ -1,6 +1,7 @@
 class Api::V1::Conversations::AssignmentsController < Api::V1::Conversations::BaseController
   require_permissions({
-    create: 'conversations.update'
+    create: 'conversations.update',
+    claim: 'conversations.update'
   })
 
   # assigns agent/team to a conversation
@@ -16,6 +17,26 @@ class Api::V1::Conversations::AssignmentsController < Api::V1::Conversations::Ba
         status: :bad_request
       )
     end
+  end
+
+  # A retry by the same agent is safe. Never use set_agent here.
+  def claim
+    id = params[:assignee_id]
+    return unresolvable_id(:assignee_id, 'Assignee not found') unless id.is_a?(String) && id.present?
+
+    agent = User.find_by(id: id)
+    return unresolvable_id(:assignee_id, 'Assignee not found') unless agent
+
+    accepted = @conversation.with_lock do
+      next false unless @conversation.open? || @conversation.pending?
+      next false if @conversation.assignee_id.present? && @conversation.assignee_id != agent.id
+
+      @conversation.update!(assignee: agent) if @conversation.assignee_id.nil?
+      true
+    end
+    return render json: { error: 'conversation_unavailable' }, status: :conflict unless accepted
+
+    render json: { conversation_id: @conversation.id, assignee_id: agent.id }, status: :ok
   end
 
   private

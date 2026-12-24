@@ -132,10 +132,7 @@ module EvolutionHub
       # O Hub guarda as creds do IG em `instagram_connection`; o payload inclui essa chave. Sem o
       # instagram_id REAL a publicação/insights do IG quebram (é o {ig-id} da Graph API).
       ig = payload['instagram_connection'] || {}
-      token = meta['access_token'].presence || ig['access_token'].presence
-      channel.access_token = token if token
-      parsed_expires_at = parse_instagram_expires_at(ig)
-      channel.expires_at = parsed_expires_at if parsed_expires_at
+      assign_instagram_credentials(channel, ig)
       # Channels created by InboxBuilder start with a non-blank pending_* ID.
       # Treat that placeholder as missing so the lifecycle payload (or Hub
       # lookup fallback) can install the real Meta account ID used by inbound
@@ -156,6 +153,13 @@ module EvolutionHub
       channel.evolution_hub_meta = active_hub_meta(channel)
       channel.save!
       mark_inbox_active(channel)
+    end
+
+    def assign_instagram_credentials(channel, ig_connection)
+      token = meta['access_token'].presence || ig_connection['access_token'].presence
+      channel.access_token = token if token
+      parsed_expires_at = parse_instagram_expires_at(ig_connection)
+      channel.expires_at = parsed_expires_at if parsed_expires_at
     end
 
     # Merge do evolution_hub_meta marcando 'active' e PRESERVANDO channel_id/channel_token

@@ -139,6 +139,68 @@ RSpec.describe EvolutionHub::ChannelConnectedHandler do
     end
   end
 
+  describe '#perform — Instagram channel reconnection with expired token' do
+    let(:ig_channel) do
+      ch = Channel::Instagram.new(
+        instagram_id: '17841471623411290',
+        access_token: 'old-expired-token',
+        expires_at: 20.days.ago,
+        evolution_hub_meta: { 'channel_id' => hub_channel_id, 'status' => 'active' }
+      )
+      ch.id = channel_uuid
+      allow(ch).to receive(:new_record?).and_return(false)
+      allow(ch).to receive(:persisted?).and_return(true)
+      allow(ch).to receive(:inbox).and_return(nil)
+      allow(ch).to receive(:reauthorized!)
+      # Exercise real ActiveRecord validations (including the overridden access_token getter)
+      # without hitting PostgreSQL.
+      allow(ch).to receive(:save!) do
+        raise ActiveRecord::RecordInvalid, ch unless ch.valid?
+
+        true
+      end
+      ch
+    end
+
+    let(:ig_payload) do
+      {
+        'external_id' => channel_uuid,
+        'channel_id' => hub_channel_id,
+        'channel_token' => hub_channel_token,
+        'instagram_connection' => {
+          'access_token' => 'enc:v1:new-hub-token',
+          'instagram_user_id' => '17841471623411290',
+          'token_expires_at' => '2027-02-22T14:57:54Z'
+        }
+      }
+    end
+
+    before do
+      allow(Channel::Whatsapp).to receive(:find_by).with(id: channel_uuid).and_return(nil)
+      allow(Channel::FacebookPage).to receive(:find_by).with(id: channel_uuid).and_return(nil)
+      allow(Channel::Instagram).to receive(:find_by).with(id: channel_uuid).and_return(ig_channel)
+    end
+
+    it 'updates expires_at from instagram_connection.token_expires_at so validation succeeds' do
+      described_class.new(ig_payload).perform
+
+      expect(ig_channel.read_attribute(:access_token)).to eq('enc:v1:new-hub-token')
+      expect(ig_channel.expires_at).to eq(Time.zone.parse('2027-02-22T14:57:54Z'))
+      expect(ig_channel.evolution_hub_meta['status']).to eq('active')
+      expect(ig_channel).to have_received(:reauthorized!)
+    end
+
+    it 'falls back to 60 days from now when token_expires_at is absent or invalid' do
+      ig_payload['instagram_connection'].delete('token_expires_at')
+
+      described_class.new(ig_payload).perform
+
+      expect(ig_channel.expires_at).to be > 59.days.from_now
+      expect(ig_channel.evolution_hub_meta['status']).to eq('active')
+      expect(ig_channel).to have_received(:reauthorized!)
+    end
+  end
+
   # The announcement is the whole point of the feature: without an example here,
   # dropping the broadcast_connection_change call leaves the suite green.
   describe '#perform — announces the transition' do

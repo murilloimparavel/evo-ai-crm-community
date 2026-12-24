@@ -132,8 +132,7 @@ module EvolutionHub
       # O Hub guarda as creds do IG em `instagram_connection`; o payload inclui essa chave. Sem o
       # instagram_id REAL a publicação/insights do IG quebram (é o {ig-id} da Graph API).
       ig = payload['instagram_connection'] || {}
-      token = meta['access_token'].presence || ig['access_token'].presence
-      channel.access_token = token if token
+      assign_instagram_credentials(channel, ig)
       # Channels created by InboxBuilder start with a non-blank pending_* ID.
       # Treat that placeholder as missing so the lifecycle payload (or Hub
       # lookup fallback) can install the real Meta account ID used by inbound
@@ -156,6 +155,13 @@ module EvolutionHub
       mark_inbox_active(channel)
     end
 
+    def assign_instagram_credentials(channel, ig_connection)
+      token = meta['access_token'].presence || ig_connection['access_token'].presence
+      channel.access_token = token if token
+      parsed_expires_at = parse_instagram_expires_at(ig_connection)
+      channel.expires_at = parsed_expires_at if parsed_expires_at
+    end
+
     # Merge do evolution_hub_meta marcando 'active' e PRESERVANDO channel_id/channel_token
     # (`.presence || existente`, igual mark_whatsapp_connected) — nunca sobrescreve com nil
     # quando o Hub omite o token no lifecycle. Compartilhado por IG e FB.
@@ -171,10 +177,21 @@ module EvolutionHub
     # IG valida `access_token`/`instagram_id` presence ao virar 'active'. Se o Hub não mandou o
     # access_token (trafega via channel_token/proxy), injeta placeholder p/ não dar RecordInvalid.
     # ⚠️ read_attribute: o getter `access_token` é sobrescrito (RefreshOauthTokenService) e
-    # retorna nil quando expires_at blank — usar o getter clobraria o token recém-setado.
+    # retorna nil quando expires_at está blank ou expirado — usar o getter clobraria o token
+    # recém-setado e quebraria a validação `presence: true` no `save!`.
     def ensure_instagram_presence(channel)
       channel.access_token = "hub-managed-#{SecureRandom.hex(8)}" if channel.read_attribute(:access_token).blank?
       channel.instagram_id = "pending_#{SecureRandom.hex(6)}" if channel.instagram_id.blank?
+      channel.expires_at = 60.days.from_now if channel.expires_at.blank? || channel.expires_at <= Time.current
+    end
+
+    def parse_instagram_expires_at(ig_connection)
+      raw = meta['token_expires_at'].presence || ig_connection['token_expires_at'].presence
+      return nil if raw.blank?
+
+      Time.zone.parse(raw.to_s)
+    rescue ArgumentError, TypeError
+      nil
     end
 
     def pending_instagram_id?(value)

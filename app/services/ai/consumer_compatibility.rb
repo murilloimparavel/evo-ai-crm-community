@@ -18,6 +18,7 @@ class Ai::ConsumerCompatibility
     # providers. Keep this allowlist scoped to transcription; accepting them for
     # chat-based CRM helpers would be a separate capability decision.
     audio_transcription: (Ai::Credential::OPENAI_COMPATIBLE_PROVIDERS + %w[groq openrouter]).freeze,
+    knowledge_graph_etl: %w[openai openrouter].freeze,
     label_suggestion: Ai::Credential::OPENAI_COMPATIBLE_PROVIDERS,
     moderation: Ai::Credential::OPENAI_COMPATIBLE_PROVIDERS
   }.freeze

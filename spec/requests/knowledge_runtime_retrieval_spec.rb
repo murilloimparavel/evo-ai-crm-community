@@ -9,7 +9,7 @@ RSpec.describe 'Internal knowledge retrieval' do
   let(:now) { Time.now.to_i }
   let(:grant) do
     { 'account_scope' => 'scope-a', 'conversation_id' => SecureRandom.uuid, 'root_agent_id' => SecureRandom.uuid,
-      'event_id' => SecureRandom.uuid, 'exp' => now + 60 }
+      'event_id' => SecureRandom.uuid, 'exp' => now + 60, 'knowledge_enabled' => true }
   end
   let(:body) { '{"query":"piscina","limit":5}' }
 
@@ -52,6 +52,24 @@ RSpec.describe 'Internal knowledge retrieval' do
     bad_key = OpenSSL::PKey::RSA.generate(2048)
     forged = JWT.encode(JWT.decode(token, nil, false).first, bad_key, 'RS256')
     post '/internal/knowledge_runtime/retrieve', params: body, headers: headers(forged)
+    expect(response).to have_http_status(:forbidden)
+  end
+
+  it 'refuses retrieval for a grant without an enabled knowledge binding' do
+    allow(KnowledgeRuntime::CustomerHistory).to receive(:verified_claims).with('dispatch').and_return(grant.merge('knowledge_enabled' => false))
+    expect(KnowledgeRuntime::Retrieval).not_to receive(:call)
+
+    post '/internal/knowledge_runtime/retrieve', params: body, headers: headers(proof(body))
+
+    expect(response).to have_http_status(:forbidden)
+  end
+
+  it 'fails closed when a verified legacy grant omits the availability claim' do
+    allow(KnowledgeRuntime::CustomerHistory).to receive(:verified_claims).with('dispatch').and_return(grant.except('knowledge_enabled'))
+    expect(KnowledgeRuntime::Retrieval).not_to receive(:call)
+
+    post '/internal/knowledge_runtime/retrieve', params: body, headers: headers(proof(body))
+
     expect(response).to have_http_status(:forbidden)
   end
 end

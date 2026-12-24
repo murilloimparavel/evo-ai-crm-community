@@ -1,5 +1,5 @@
 class Api::V1::KnowledgeAgentBindingsController < Api::V1::BaseController
-  require_permissions({ show: 'ai_knowledge.read', update: 'ai_knowledge.update' })
+  require_permissions({ show: 'ai_knowledge.read', test_retrieval: 'ai_knowledge.read', update: 'ai_knowledge.update' })
   before_action :authorize_actor!
   before_action :verify_agent!
 
@@ -22,10 +22,28 @@ class Api::V1::KnowledgeAgentBindingsController < Api::V1::BaseController
     render json: { error: 'invalid_selection' }, status: :unprocessable_entity
   end
 
+  def test_retrieval
+    results = KnowledgeRuntime::Retrieval.call(account_scope: current_scope, agent_id: agent_id,
+                                               query: params[:query], limit: params[:limit] || 5)
+    preview = results.map do |result|
+      preview_result = { id: result[:id], title: result[:title], excerpt: result[:body].first(280), source: result[:source],
+                         knowledge_base_id: result[:knowledge_base_id], knowledge_base_name: result[:knowledge_base_name] }
+      if result[:graph_paths].present?
+        preview_result[:graph_paths] = result[:graph_paths].map do |path|
+          path.slice(:subject, :predicate, :object, :evidence)
+        end
+      end
+      preview_result
+    end
+    render json: { data: { results: preview } }
+  rescue KnowledgeRuntime::Retrieval::InvalidRequest
+    render json: { error: 'invalid_query' }, status: :unprocessable_entity
+  end
+
   private
 
   def authorize_actor!
-    permission = action_name == 'show' ? 'ai_agents.read' : 'ai_agents.update'
+    permission = action_name.in?(%w[show test_retrieval]) ? 'ai_agents.read' : 'ai_agents.update'
     return if Current.user.is_a?(User) && !service_authenticated? && has_user_permission?(Current.user.id, permission)
 
     render json: { error: 'Forbidden' }, status: :forbidden

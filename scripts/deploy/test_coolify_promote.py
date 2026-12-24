@@ -3,7 +3,11 @@
 
 import unittest
 
-from scripts.deploy.coolify_promote import replace_service_images, validate_digest_image
+from scripts.deploy.coolify_promote import (
+    replace_service_images,
+    services_are_healthy,
+    validate_digest_image,
+)
 
 SAMPLE_COMPOSE = """services:
   evocrm_crm:
@@ -41,6 +45,21 @@ class CoolifyPromoteTest(unittest.TestCase):
     def test_raises_when_target_service_missing(self):
         with self.assertRaises(ValueError):
             replace_service_images(SAMPLE_COMPOSE, ["evocrm_crm", "nonexistent"], NEW_IMAGE)
+
+    def test_services_are_healthy_requires_all_targets_healthy(self):
+        payload = {
+            "applications": [
+                {"name": "evocrm_crm", "status": "running:healthy"},
+                {"name": "evocrm_crm_sidekiq", "status": "running:healthy"},
+            ]
+        }
+        healthy, statuses = services_are_healthy(payload, ["evocrm_crm", "evocrm_crm_sidekiq"])
+        self.assertTrue(healthy)
+        self.assertEqual(statuses["evocrm_crm"], "running:healthy")
+
+        payload["applications"][1]["status"] = "running:starting"
+        healthy, _ = services_are_healthy(payload, ["evocrm_crm", "evocrm_crm_sidekiq"])
+        self.assertFalse(healthy)
 
 
 if __name__ == "__main__":

@@ -110,26 +110,44 @@ def coolify_request(
         return json.loads(body) if body else {}
 
 
-def wait_for_health(
-    health_url: str, timeout_seconds: int = 240, required_consecutive: int = 3, interval: int = 5
+def services_are_healthy(service_payload: dict, target_services: Iterable[str]) -> tuple[bool, dict[str, str]]:
+    statuses = {
+        app.get("name", ""): app.get("status", "unknown")
+        for app in service_payload.get("applications", [])
+        if isinstance(app, dict)
+    }
+    target_statuses = {name: statuses.get(name, "missing") for name in target_services}
+    all_healthy = all(status == "running:healthy" for status in target_statuses.values())
+    return all_healthy, target_statuses
+
+
+def wait_for_coolify_health(
+    base_url: str,
+    token: str,
+    service_uuid: str,
+    target_services: Iterable[str],
+    timeout_seconds: int = 300,
+    required_consecutive: int = 3,
+    interval: int = 10,
 ) -> bool:
+    targets = list(target_services)
     deadline = time.monotonic() + timeout_seconds
     consecutive = 0
     while time.monotonic() < deadline:
         try:
-            req = urllib.request.Request(health_url, method="GET")
-            with urllib.request.urlopen(req, timeout=10) as resp:
-                if resp.status == 200:
-                    consecutive += 1
-                    print(f"[health] 200 OK ({consecutive}/{required_consecutive})")
-                    if consecutive >= required_consecutive:
-                        return True
-                else:
-                    consecutive = 0
-                    print(f"[health] HTTP {resp.status}, resetting streak")
+            service = coolify_request(base_url, token, "GET", f"/services/{service_uuid}")
+            healthy, statuses = services_are_healthy(service, targets)
+            if healthy:
+                consecutive += 1
+                print(f"[health] {statuses} ({consecutive}/{required_consecutive})")
+                if consecutive >= required_consecutive:
+                    return True
+            else:
+                consecutive = 0
+                print(f"[health] waiting: {statuses}")
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             consecutive = 0
-            print(f"[health] probe failed: {exc}")
+            print(f"[health] Coolify API probe failed: {exc}")
         time.sleep(interval)
     return False
 
@@ -183,16 +201,17 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     patch_and_restart(args.base_url, token, args.service_uuid, new_compose)
-    print("Coolify PATCH and restart triggered; waiting for healthcheck...")
+    print("Coolify PATCH and restart triggered; waiting for target services to report running:healthy...")
 
-    if args.health_url:
-        # Give containers a brief grace period to begin restarting before probing.
-        time.sleep(15)
-        if not wait_for_health(args.health_url, timeout_seconds=args.timeout):
-            print("Healthcheck failed! Rolling back to previous docker_compose_raw...", file=sys.stderr)
-            patch_and_restart(args.base_url, token, args.service_uuid, previous_compose)
-            print("Rollback triggered.", file=sys.stderr)
-            return 1
+    # Give Coolify/Docker a brief grace period to pull image and start recreating containers.
+    time.sleep(20)
+    if not wait_for_coolify_health(
+        args.base_url, token, args.service_uuid, targets, timeout_seconds=args.timeout
+    ):
+        print("Healthcheck failed! Rolling back to previous docker_compose_raw...", file=sys.stderr)
+        patch_and_restart(args.base_url, token, args.service_uuid, previous_compose)
+        print("Rollback triggered.", file=sys.stderr)
+        return 1
 
     print("Promotion succeeded.")
     return 0

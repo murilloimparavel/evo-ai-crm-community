@@ -58,6 +58,35 @@ RSpec.describe BotRuntime::ReconcileHistoryJob, type: :job do
     expect(BotRuntime::Delivery.due).to be_empty
   end
 
+  it 'lists quarantined deliveries by pseudonymous conversation without replaying or exposing messages' do
+    first = skipped('Conteúdo privado de teste A', skipped_reason: 'turn_quarantined:legacy_pending')
+    second = skipped('Conteúdo privado de teste B', skipped_reason: 'turn_quarantined:unknown_blocked')
+    other_conversation = create(:conversation, status: :open)
+    other_message = create(:message, conversation: other_conversation, content: 'Conteúdo privado de teste C')
+    third = BotRuntime::Delivery.create!(agent_bot: bot, message: other_message, message_content: other_message.content,
+                                         skipped_at: Time.current, skipped_reason: 'turn_quarantined:turn_quarantined',
+                                         attempts: 9, next_attempt_at: 1.minute.ago)
+
+    queue = BotRuntime::Delivery.review_queue
+    first_ref = Digest::SHA256.hexdigest(conversation.id.to_s)[0, 24]
+    other_ref = Digest::SHA256.hexdigest(other_conversation.id.to_s)[0, 24]
+
+    expect(queue.size).to eq(3)
+    expect(queue.map { |item| item[:conversation_ref] }).to contain_exactly(first_ref, first_ref, other_ref)
+    expect(queue.map { |item| item[:source_ref] }).to contain_exactly(
+      Digest::SHA256.hexdigest(first.message_id.to_s)[0, 24],
+      Digest::SHA256.hexdigest(second.message_id.to_s)[0, 24],
+      Digest::SHA256.hexdigest(third.message_id.to_s)[0, 24]
+    )
+    expect(queue.to_json).not_to include('Conteúdo privado de teste')
+    expect(BotRuntime::Delivery.due.where(id: [first.id, second.id, third.id])).to be_empty
+
+    described_class.new.perform
+
+    expect(events).to be_empty
+    expect([first, second, third].map { |row| row.reload.skipped_reason }).to all(start_with('turn_quarantined:'))
+  end
+
   it 'does not replay mixed, uncertain, delivered, private, revoked, edited or old records' do
     skipped(attempts: 2)
     skipped(skipped_reason: 'runtime_outcome_unknown')

@@ -4,6 +4,7 @@ module BotRuntime
   class DeliverPendingEventJob < ApplicationJob
     queue_as :bot_runtime
     LEASE_DURATION = 10.minutes
+    TURN_BLOCK_LIMIT = 5
 
     def perform(delivery_id)
       return unless Config.enabled?
@@ -17,12 +18,39 @@ module BotRuntime
     rescue StandardError => e
       raise unless claimed
 
+      if e.is_a?(Client::TurnBlockedError)
+        handle_turn_blocked(delivery, token, e)
+        return
+      end
+
       delay = [2**[delivery.attempts, 10].min, 600].min.seconds
-      finalize(delivery, token, next_attempt_at: delay.from_now, last_error: e.class.name)
+      last_error = delivery.last_error.to_s.start_with?('ERR_TURN_BLOCKED:') ? delivery.last_error : e.class.name
+      finalize(delivery, token, next_attempt_at: delay.from_now, last_error: last_error)
       Rails.logger.warn "[BotRuntime] Delivery pending id=#{delivery.id} error=#{e.class.name}"
     end
 
     private
+
+    def handle_turn_blocked(delivery, token, error)
+      reason = %w[legacy_pending turn_quarantined unknown_blocked].include?(error.reason) ? error.reason : 'unknown_blocked'
+      previous_count = (delivery.last_error.to_s.match(/\AERR_TURN_BLOCKED:[a-z_]+:(\d+)\z/)&.captures&.first || 0).to_i
+      blocked_count = previous_count + 1
+      review = blocked_count >= TURN_BLOCK_LIMIT
+      state = review ? "turn_quarantined:#{reason}" : "turn_blocked:#{reason}:#{blocked_count}"
+
+      finalized = finalize(delivery, token, skipped_at: (Time.current if review), skipped_reason: state,
+                                               next_attempt_at: (2**[blocked_count, 10].min).minutes.from_now,
+                                               last_error: "ERR_TURN_BLOCKED:#{reason}:#{blocked_count}")
+      return unless finalized
+
+      log_turn_block(delivery, reason, review ? 'review' : 'blocked') if blocked_count == 1 || review
+    end
+
+    def log_turn_block(delivery, reason, phase)
+      source_ref = Digest::SHA256.hexdigest(delivery.message_id.to_s)[0, 24]
+      Rails.logger.warn({ event: 'sofia.crm', status: 409, reason: reason, source_ref: source_ref,
+                          attempt: delivery.attempts, phase: phase }.to_json)
+    end
 
     def claim(delivery, token)
       delivery.with_lock do
@@ -134,7 +162,10 @@ module BotRuntime
     def finalize(delivery, token, **attributes)
       delivery.with_lock do
         # An expired worker cannot acknowledge or postpone a newer attempt.
-        delivery.update!(**attributes, lease_token: nil) if delivery.lease_token == token
+        next false unless delivery.lease_token == token
+
+        delivery.update!(**attributes, lease_token: nil)
+        true
       end
     end
   end

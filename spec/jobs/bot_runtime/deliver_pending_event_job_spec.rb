@@ -13,6 +13,7 @@ RSpec.describe BotRuntime::DeliverPendingEventJob, type: :job do
   let(:delivery) do
     instance_double(BotRuntime::Delivery, id: 'delivery-1', delivered_at: nil,
                                           next_attempt_at: 1.minute.ago, attempts: 0, skipped_reason: nil,
+                                          last_error: nil, message_id: 'message-1',
                                           agent_bot_id: 'bot-1', message_content: '20/11 a 23/11', message: message,
                                           agent_bot: bot, lease_token: 'lease-1', skipped_at: nil)
   end
@@ -62,6 +63,13 @@ RSpec.describe BotRuntime::DeliverPendingEventJob, type: :job do
   it 'does not send an already acknowledged delivery again' do
     allow(delivery).to receive(:delivered_at).and_return(Time.current)
     expect(client).not_to receive(:send_event)
+    job.perform('delivery-1')
+  end
+
+  it 'does not let a delayed replay bypass the delivery next-attempt time' do
+    allow(delivery).to receive(:next_attempt_at).and_return(5.minutes.from_now)
+    expect(client).not_to receive(:send_event)
+    expect(delivery).not_to receive(:update!)
     job.perform('delivery-1')
   end
 
@@ -181,5 +189,34 @@ RSpec.describe BotRuntime::DeliverPendingEventJob, type: :job do
       job.perform('delivery-1')
     end
     expect(delivery_state[:skipped_reason]).to eq('history_synced:conversation_gate:label')
+  end
+
+  it 'quarantines after five blocked turns, logs sanitized review once, and keeps delivery unacknowledged' do
+    allow(client).to receive(:send_event).and_raise(BotRuntime::Client::TurnBlockedError.new('blocked', 'legacy_pending'))
+    allow(BotRuntime::TranscriptionEnricher).to receive(:enrich).and_return(result)
+    logs = []
+    allow(Rails.logger).to receive(:warn) { |line| logs << JSON.parse(line) }
+
+    delivery_state[:attempts] = 120
+    5.times do
+      job.perform('delivery-1')
+      delivery_state[:next_attempt_at] = 1.minute.ago
+      delivery_state[:lease_token] = 'lease-1'
+    end
+
+    expect(delivery_state[:delivered_at]).to be_nil
+    expect(delivery_state[:skipped_at]).to be_present
+    expect(delivery_state[:skipped_reason]).to eq('turn_quarantined:legacy_pending')
+    expect(delivery_state[:last_error]).to eq('ERR_TURN_BLOCKED:legacy_pending:5')
+    expect(logs.map { |log| log['phase'] }).to eq(%w[blocked review])
+    expect(logs.last).to include('event' => 'sofia.crm', 'status' => 409, 'reason' => 'legacy_pending',
+                                 'source_ref' => Digest::SHA256.hexdigest('message-1')[0, 24], 'attempt' => 125)
+  end
+
+  it 'does not emit a block log when its lease expired before finalization' do
+    allow(client).to receive(:send_event).and_raise(BotRuntime::Client::TurnBlockedError.new('blocked'))
+    allow(delivery).to receive(:lease_token).and_return('newer-lease')
+    expect(Rails.logger).not_to receive(:warn)
+    job.perform('delivery-1')
   end
 end

@@ -13,7 +13,9 @@ module BotRuntime
         perform_request(event)
       end
       # A blocked conversation is a successful service response, not a service outage.
-      raise TurnBlockedError, 'Conversation requires reconciliation' if blocked_turn?(response)
+      if blocked_turn?(response)
+        raise TurnBlockedError.new('Conversation requires reconciliation', blocked_reason(response))
+      end
 
       response
     end
@@ -55,7 +57,21 @@ module BotRuntime
       false
     end
 
+    def blocked_reason(response)
+      reason = JSON.parse(response.body.to_s)['reason']
+      %w[legacy_pending turn_quarantined unknown_blocked].include?(reason) ? reason : 'unknown_blocked'
+    rescue JSON::ParserError, TypeError
+      'unknown_blocked'
+    end
+
     class RequestError < StandardError; end
-    class TurnBlockedError < StandardError; end
+    class TurnBlockedError < StandardError
+      attr_reader :reason
+
+      def initialize(message, reason = 'unknown_blocked')
+        super(message)
+        @reason = reason
+      end
+    end
   end
 end

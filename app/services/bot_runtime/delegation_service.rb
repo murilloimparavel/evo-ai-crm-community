@@ -16,9 +16,10 @@ module BotRuntime
       @has_attachments = has_attachments
     end
 
-    def delegate
+    def delegate(history_reason: nil)
       delivery = BotRuntime::Delivery.create_or_find_by!(message_id: @message.id, agent_bot_id: @agent_bot.id) do |record|
         record.message_content = @message.content.to_s
+        record.skipped_reason = "conversation_gate:#{history_reason}" if history_reason
       end
       BotRuntime::DeliverPendingEventJob.perform_later(delivery.id) unless delivery.delivered_at || delivery.skipped_at
 

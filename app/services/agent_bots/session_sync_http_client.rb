@@ -32,13 +32,11 @@ module AgentBots
 
       request = request_class.new(uri.path, headers)
       request.body = body.to_json if body
-      Rails.logger.debug { "[SessionSync] Request body: #{body.to_json}" } if body
       request
     end
 
     def log_response(response)
       Rails.logger.debug { "[SessionSync] Response: #{response.code} #{response.message}" }
-      Rails.logger.debug { "[SessionSync] Response body: #{response.body}" } if response.body.present?
     end
   end
 end

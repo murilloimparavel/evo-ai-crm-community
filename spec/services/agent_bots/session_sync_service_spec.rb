@@ -14,6 +14,7 @@ RSpec.describe AgentBots::SessionSyncService do
       sender_type: 'User',
       id: 'message-1',
       content: 'Resposta do atendente',
+      attachments: [],
       created_at: Time.zone.parse('2026-10-21 12:00:00')
     )
   end
@@ -49,6 +50,7 @@ RSpec.describe AgentBots::SessionSyncService do
       sender_type: 'Contact',
       id: 'message-2',
       content: 'Preciso de ajuda',
+      attachments: [],
       created_at: Time.zone.parse('2026-10-21 12:01:00')
     )
     response = instance_double(Net::HTTPResponse, code: '201')
@@ -68,6 +70,53 @@ RSpec.describe AgentBots::SessionSyncService do
     )
   end
 
+  it 'includes attachment type and count without exposing attachment details' do
+    attachments = %w[image audio audio].map do |file_type|
+      instance_double(Attachment, file_type: file_type, meta: {})
+    end
+    incoming = instance_double(
+      Message,
+      incoming?: true,
+      sender_type: 'Contact',
+      id: 'message-with-media',
+      content: 'Veja isso',
+      attachments: attachments,
+      created_at: Time.zone.parse('2026-10-21 12:02:00')
+    )
+    response = instance_double(Net::HTTPResponse, code: '201')
+    request = nil
+    allow(service).to receive(:make_request) do |*args|
+      request = args
+      response
+    end
+
+    expect(service.add_message_event(incoming)).to be(true)
+    expect(request[2][:content]).to eq("Veja isso\n[Mídia anexada: 1 imagem, 2 áudios]")
+    expect(request[2][:content]).not_to include('url', 'filename', 'file_type')
+  end
+
+  it 'represents audio-only messages without inventing a transcript' do
+    audio = instance_double(Attachment, file_type: 'audio', meta: {})
+    incoming = instance_double(
+      Message,
+      incoming?: true,
+      sender_type: 'Contact',
+      id: 'audio-message',
+      content: nil,
+      attachments: [audio],
+      created_at: Time.zone.parse('2026-10-21 12:03:00')
+    )
+    response = instance_double(Net::HTTPResponse, code: '201')
+    request = nil
+    allow(service).to receive(:make_request) do |*args|
+      request = args
+      response
+    end
+
+    expect(service.add_message_event(incoming)).to be(true)
+    expect(request[2][:content]).to eq('[Mídia anexada: 1 áudio]')
+  end
+
   it 'uses bounded, configurable HTTP timeouts' do
     expect(AgentBots::SessionSyncHttpClient.timeout_setting('MISSING_TIMEOUT', 2, max: 10)).to eq(2)
 
@@ -76,5 +125,22 @@ RSpec.describe AgentBots::SessionSyncService do
     expect(AgentBots::SessionSyncHttpClient.timeout_setting('EVO_AI_PROCESSOR_READ_TIMEOUT_SECONDS', 5, max: 30)).to eq(30)
   ensure
     previous.nil? ? ENV.delete('EVO_AI_PROCESSOR_READ_TIMEOUT_SECONDS') : ENV['EVO_AI_PROCESSOR_READ_TIMEOUT_SECONDS'] = previous
+  end
+
+  it 'keeps transcripts and echoed response bodies out of session sync logs' do
+    logs = []
+    allow(Rails.logger).to receive(:debug) { |text = nil, &block| logs << (block ? block.call : text) }
+    allow(Rails.logger).to receive(:error) { |text| logs << text }
+    client = AgentBots::SessionSyncHttpClient.new
+    http = instance_double(Net::HTTP)
+    allow(client).to receive(:configure_http_client).and_return(http)
+    response = instance_double(Net::HTTPResponse, code: '503', message: 'Busy', body: 'synthetic_transcript')
+    expect(http).to receive(:request) do |req|
+      expect(JSON.parse(req.body).fetch('content')).to eq('synthetic_transcript')
+      response
+    end
+    client.request(:post, '/events', { content: 'synthetic_transcript' }, headers: {})
+    expect(service.send(:log_sync_response, response, 'event', 'synthetic')).to be(false)
+    expect(logs.join).not_to include('synthetic_transcript')
   end
 end

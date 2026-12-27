@@ -387,6 +387,10 @@ class Message < ApplicationRecord
     return unless conversation&.inbox&.active_bot?
     return if private? # Skip private messages (internal notes)
 
+    # The journal chooses exactly one route after rechecking eligibility.
+    # A second job here could race a label change and duplicate a runtime turn.
+    return if incoming? && BotRuntime::Config.enabled? && BotRuntime::MessageEvent.exists?(message_id: id)
+
     # Check if message was processed by the agent using agent_bot_inbox configuration
     if agent_bot_processes_message?
       # Message will be processed by agent and already saved in AI processor

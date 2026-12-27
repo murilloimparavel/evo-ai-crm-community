@@ -157,7 +157,7 @@ class AgentBotListener < BaseListener
         end
 
         # Check status and labels (includes ignored labels check)
-        return if skip_for_gate?(agent_bot_inbox, conversation)
+        return if skip_incoming_for_gate?(agent_bot_inbox, message, event)
       else
         # Regular Facebook Messenger direct message
         Rails.logger.info "[AgentBot Listener] Facebook Messenger direct message detected"
@@ -169,11 +169,11 @@ class AgentBotListener < BaseListener
         end
 
         # Check status and labels (includes ignored labels check)
-        return if skip_for_gate?(agent_bot_inbox, conversation)
+        return if skip_incoming_for_gate?(agent_bot_inbox, message, event)
       end
     else
       # For non-Facebook conversations, check status and labels (includes ignored labels check)
-      return if skip_for_gate?(agent_bot_inbox, conversation)
+      return if skip_incoming_for_gate?(agent_bot_inbox, message, event)
     end
 
     method_name = __method__.to_s
@@ -383,12 +383,22 @@ class AgentBotListener < BaseListener
   # CRM-212: the status/label gate silently decided whether the bot was reached.
   # Logging the reason here is what turns "the AI stopped answering" into a
   # question an operator can answer from the log alone.
+  def skip_incoming_for_gate?(assignment, message, event)
+    skip_for_gate?(assignment, message.conversation) do |reason|
+      next unless event.data[:runtime_journal_replay] && !message.private?
+
+      bot = get_agent_bot_for_message(message.inbox, message)
+      BotRuntime::DelegationService.new(bot, message, message.conversation).delegate(history_reason: reason) if bot
+    end
+  end
+
   def skip_for_gate?(agent_bot_inbox, conversation, label: 'message')
     return false if agent_bot_inbox.blank?
 
     skip_reason = agent_bot_inbox.processing_block_reason(conversation)
     return false if skip_reason.nil?
 
+    yield skip_reason if block_given?
     Rails.logger.info "[AgentBot Listener] Skipping #{label} - conv #{conversation.id}: #{skip_reason}"
     true
   end

@@ -212,7 +212,7 @@ module EvoFlow
         created_at: contact.created_at,
         updated_at: contact.updated_at,
         customAttributes: contact.custom_attributes || {},
-        additionalAttributes: contact.additional_attributes || {}
+        additionalAttributes: (contact.additional_attributes || {}).compact
       }.compact
     end
 

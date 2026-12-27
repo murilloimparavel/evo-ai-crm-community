@@ -16,6 +16,14 @@ RSpec.describe Channel::Sendgrid, type: :model do
   let(:scopes_url) { 'https://api.sendgrid.com/v3/scopes' }
   let(:webhook_url) { 'https://api.sendgrid.com/v3/user/webhooks/event/settings' }
 
+  around do |example|
+    previous = ENV.fetch('SENDGRID_WEBHOOK_URL', nil)
+    ENV['SENDGRID_WEBHOOK_URL'] = 'https://crm.example.test/webhooks/sendgrid'
+    example.run
+  ensure
+    ENV['SENDGRID_WEBHOOK_URL'] = previous
+  end
+
   before do
     stub_request(:get, scopes_url).to_return(status: 200, body: '{}')
     stub_request(:patch, webhook_url).to_return(status: 200, body: '{}')

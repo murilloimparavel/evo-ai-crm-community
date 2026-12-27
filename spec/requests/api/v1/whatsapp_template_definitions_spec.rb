@@ -1,12 +1,13 @@
 # frozen_string_literal: true
 
 require 'rails_helper'
+require 'webmock/rspec'
 
 RSpec.describe 'WhatsApp Cloud template definitions API', type: :request do
   let(:user) { User.create!(name: 'Template QA', email: "template-qa-#{SecureRandom.hex(4)}@example.com") }
 
   def login_as(user, *granted)
-    allow_any_instance_of(Api::BaseController).to receive(:authenticate_request!) do
+    allow_any_instance_of(Api::V1::WhatsappTemplateDefinitionsController).to receive(:authenticate_request!) do
       Current.user = user
       Current.evo_permission_cache ||= {}
     end
@@ -28,6 +29,8 @@ RSpec.describe 'WhatsApp Cloud template definitions API', type: :request do
   it 'deduplicates inboxes by WABA and returns no channel credentials' do
     login_as(user, 'message_templates.read')
     waba_id = "waba_#{SecureRandom.hex(4)}"
+    stub_request(:get, %r{\Ahttps://graph\.facebook\.com/v[0-9.]+/#{Regexp.escape(waba_id)}/message_templates\?access_token=must-not-leak\z})
+      .to_return(status: 200, body: '{"data":[]}', headers: { 'Content-Type' => 'application/json' })
     channels = 2.times.map do
       channel = Channel::Whatsapp.new(
         provider: 'whatsapp_cloud',

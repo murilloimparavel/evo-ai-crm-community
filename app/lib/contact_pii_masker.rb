@@ -114,7 +114,14 @@ module ContactPiiMasker
 
     str = raw.to_s
 
-    return mask_phone(str) unless str.match?(/[a-zA-Z]/)
+    # Short numeric labels are common names/identifiers and do not expose a
+    # complete phone number. Preserve them, along with emoji and other
+    # non-phone text, while masking phone-length values.
+    unless str.match?(/[a-zA-Z]/)
+      return mask_phone(str) if str.gsub(/\D/, '').length >= 8
+
+      return raw
+    end
 
     str.gsub(PHONE_RUN_REGEX) do |run|
       run.gsub(/\D/, '').length >= 8 ? mask_phone(run) : run

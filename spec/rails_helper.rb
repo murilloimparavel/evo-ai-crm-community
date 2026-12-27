@@ -48,6 +48,8 @@ RSpec.configure do |config|
 
   # Enables travel_to / freeze_time in specs.
   config.include ActiveSupport::Testing::TimeHelpers
+  # RSpec does not run Minitest after_teardown for non-block travel_to calls.
+  config.after { travel_back } # rubocop:disable Rails/RedundantTravelBack
 
   # You can uncomment this line to turn off ActiveRecord support entirely.
   # config.use_active_record = false

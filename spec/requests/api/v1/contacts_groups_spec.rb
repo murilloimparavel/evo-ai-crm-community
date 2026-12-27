@@ -14,8 +14,9 @@ RSpec.describe 'Contacts group filtering', type: :request do
   let!(:group)   { Contact.create!(name: 'Almoço BH', identifier: '12345-9876@g.us', type: 'group') }
 
   def response_names
-    JSON.parse(response.body).dig('data', 'payload')&.map { |c| c['name'] } ||
-      JSON.parse(response.body)['data']&.map { |c| c['name'] } || []
+    data = JSON.parse(response.body)['data']
+    contacts = data.is_a?(Hash) ? (data['payload'] || data['items'] || []) : data
+    Array(contacts).map { |contact| contact['name'] }
   end
 
   describe 'GET /api/v1/contacts' do

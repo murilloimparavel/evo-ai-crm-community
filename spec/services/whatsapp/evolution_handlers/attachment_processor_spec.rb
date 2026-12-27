@@ -136,7 +136,7 @@ RSpec.describe Whatsapp::EvolutionHandlers::AttachmentProcessor do
       )
       processor.message_type = 'audio'
 
-      expect(built_attachment).to receive(:meta=).with(is_recorded_audio: true)
+      expect(built_attachment).to receive(:meta=).with({ is_recorded_audio: true })
 
       processor.create_attachment(tempfile)
     end

@@ -152,14 +152,14 @@ module ScheduledActions
         }
       when 'sms'
         {
-          inbox: Inbox.where(channel_type: 'Channel::Sms').first,
-          error_msg: 'SMS not configured',
+          inbox: inboxes_relation.where(channel_type: 'Channel::Sms').first,
+          error_msg: 'SMS not configured for this account',
           source_id: sms_source_id
         }
       when 'telegram'
         {
-          inbox: Inbox.where(channel_type: 'Channel::Telegram').first,
-          error_msg: 'Telegram not configured',
+          inbox: inboxes_relation.where(channel_type: 'Channel::Telegram').first,
+          error_msg: 'Telegram not configured for this account',
           source_id: telegram_source_id
         }
       else
@@ -182,8 +182,12 @@ module ScheduledActions
     end
 
     def whatsapp_inbox
-      Inbox.find_by(channel_type: 'Channel::Whatsapp') ||
-        Inbox.find_by(channel_type: 'Channel::WhatsappCloud')
+      inboxes_relation.find_by(channel_type: 'Channel::Whatsapp') ||
+        inboxes_relation.find_by(channel_type: 'Channel::WhatsappCloud')
+    end
+
+    def inboxes_relation
+      Inbox.all
     end
 
     # Generate SMS source_id from phone number
@@ -198,7 +202,7 @@ module ScheduledActions
     # For Telegram, we reuse existing contact_inbox or generate a new UUID
     def telegram_source_id
       # Check if contact already has a Telegram contact_inbox
-      telegram_inbox = Inbox.where(channel_type: 'Channel::Telegram').first
+      telegram_inbox = inboxes_relation.where(channel_type: 'Channel::Telegram').first
       return nil if telegram_inbox.blank?
 
       existing = scheduled_action.contact.contact_inboxes.find_by(inbox_id: telegram_inbox.id)

@@ -40,7 +40,7 @@ class Account::ContactsExportJob < ApplicationJob
     return if csv_data.blank?
 
     mailer = AdministratorNotifications::AccountNotificationMailer.with({})
-    mailer.contact_export_complete_with_data(csv_data, @user.email)&.deliver_later
+    mailer.contact_export_complete_with_data(csv_data, @user.email)&.deliver_now
   end
 
   def default_columns

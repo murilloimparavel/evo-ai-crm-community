@@ -4,12 +4,19 @@ require 'rails_helper'
 
 RSpec.describe MessageFinder do
   describe '#perform pagination' do
-    let(:conversation) { create(:conversation) }
+    let(:conversation) do
+      channel = Channel::WebWidget.create!(website_url: "https://finder-#{SecureRandom.hex(4)}.example.com")
+      inbox = Inbox.create!(name: 'Finder Inbox', channel: channel)
+      contact = Contact.create!(name: 'Finder Contact', email: "finder-#{SecureRandom.hex(4)}@example.com")
+      contact_inbox = ContactInbox.create!(inbox: inbox, contact: contact, source_id: SecureRandom.hex(4))
+      Conversation.create!(inbox: inbox, contact: contact, contact_inbox: contact_inbox)
+    end
 
     it 'does not skip messages sharing the cursor timestamp when loading older pages' do
       timestamp = Time.zone.parse('2026-10-10 12:00:00')
       messages = 22.times.map do |index|
-        create(:message, conversation: conversation, created_at: timestamp, content: "same-second-#{index}")
+        Message.create!(conversation: conversation, inbox: conversation.inbox, message_type: :incoming,
+                        created_at: timestamp, content: "same-second-#{index}")
       end
       oldest_first = messages.sort_by { |message| [message.created_at, message.id] }
       first_page = described_class.new(conversation, {}).perform
@@ -23,7 +30,8 @@ RSpec.describe MessageFinder do
     it 'does not skip messages sharing the cursor timestamp when loading newer pages' do
       timestamp = Time.zone.parse('2026-10-10 12:00:00')
       messages = 22.times.map do |index|
-        create(:message, conversation: conversation, created_at: timestamp, content: "same-second-#{index}")
+        Message.create!(conversation: conversation, inbox: conversation.inbox, message_type: :incoming,
+                        created_at: timestamp, content: "same-second-#{index}")
       end
       oldest_first = messages.sort_by { |message| [message.created_at, message.id] }
       newer_page = described_class.new(conversation, { after: oldest_first.first.id }).perform

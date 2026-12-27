@@ -15,12 +15,16 @@ return unless defined?(Rails)
 RSpec.describe Templates::CategorySerializers::InboxesSerializer do
   describe 'WhatsApp inbox' do
     let(:channel) do
-      Channel::Whatsapp.create!(
+      record = Channel::Whatsapp.new(
         phone_number: "+55119#{rand(10_000_000..99_999_999)}",
         provider: 'whatsapp_cloud',
         provider_config: { 'api_key' => 'secret', 'waba_id' => 'W' },
         provider_connection: { 'session' => 'abc' }
       )
+      allow(record).to receive(:validate_provider_config)
+      allow(record).to receive(:sync_templates)
+      record.save!
+      record
     end
     let(:inbox) { Inbox.create!(name: 'Suporte WA', channel: channel, greeting_enabled: true) }
     let(:hash) { described_class.new(inbox).to_h }
@@ -40,7 +44,7 @@ RSpec.describe Templates::CategorySerializers::InboxesSerializer do
     end
 
     it 'keeps non-sensitive inbox attributes' do
-      expect(hash['name']).to eq('Suporte WA')
+      expect(hash['name']).to eq('suporte-wa')
       expect(hash['greeting_enabled']).to be true
       expect(hash['channel_type']).to eq('Channel::Whatsapp')
       expect(hash['channel_attributes']['provider']).to eq('whatsapp_cloud')

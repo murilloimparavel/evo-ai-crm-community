@@ -1,5 +1,4 @@
 require 'rails_helper'
-require 'database_cleaner/active_record'
 require_relative '../../support/followup_engine_fixtures'
 
 # Keep the existing integration spec path used by the release regression suites.
@@ -10,9 +9,10 @@ RSpec.describe Followups::CircuitBreaker do
   self.use_transactional_tests = false
 
   around do |example|
-    cleaner = DatabaseCleaner[:active_record]
-    cleaner.strategy = :truncation
-    cleaner.cleaning { example.run }
+    clean_followup_test_database!
+    example.run
+  ensure
+    clean_followup_test_database!
   end
 
   before do

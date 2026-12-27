@@ -37,7 +37,33 @@ RSpec.describe 'POST /api/v1/conversations/:conversation_id/assignments', type: 
   end
 
   def json_response
-    JSON.parse(response.body)
+    response.parsed_body
+  end
+
+  describe 'commercial claim' do
+    let(:claim_url) { "/api/v1/conversations/#{conversation.id}/assignments/claim" }
+
+    it 'accepts the first claim and a retry, but rejects another agent' do
+      conversation.update!(status: :pending, assignee: nil)
+      2.times do
+        post claim_url, params: { assignee_id: agent.id }, headers: headers, as: :json
+        expect(response).to have_http_status(:ok)
+        expect(conversation.reload.assignee_id).to eq(agent.id)
+      end
+
+      other = User.create!(name: 'Agent Two', email: 'agent.two@example.com')
+      post claim_url, params: { assignee_id: other.id }, headers: headers, as: :json
+      expect(response).to have_http_status(:conflict)
+      expect(conversation.reload.assignee_id).to eq(agent.id)
+    end
+
+    it 'does not reopen a resolved conversation' do
+      conversation.update!(status: :resolved, assignee: nil)
+      post claim_url, params: { assignee_id: agent.id }, headers: headers, as: :json
+      expect(response).to have_http_status(:conflict)
+      expect(conversation.reload.assignee_id).to be_nil
+      expect(conversation).to be_resolved
+    end
   end
 
   describe 'agent assignment (assignee_id)' do

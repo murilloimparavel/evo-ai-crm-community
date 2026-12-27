@@ -6,7 +6,7 @@ class AdministratorNotifications::BaseMailer < ApplicationMailer
     @action_url = action_url
     @meta = meta || {}
 
-    send_mail_with_liquid(to: to || admin_emails, subject: subject) and return
+    send_mail_with_liquid(to: to || admin_emails, subject: subject)
   end
 
   # Helper method to generate inbox URL

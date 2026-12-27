@@ -88,9 +88,11 @@ RSpec.describe 'Conversation#return_to_bot!', type: :model do
   let(:inbox) { Inbox.create!(name: 'Test Inbox RB', channel: channel) }
   let(:contact) { Contact.create!(name: 'Contact RB', email: "rb-#{SecureRandom.hex(4)}@test.com") }
   let(:contact_inbox) { ContactInbox.create!(inbox: inbox, contact: contact, source_id: SecureRandom.hex(4)) }
-  let(:human_user) { User.create!(name: 'Agent', email: "agent-#{SecureRandom.hex(4)}@test.com", password: 'Password123!') }
+  let(:human_user) { User.create!(name: 'Agent', email: "agent-#{SecureRandom.hex(4)}@test.com") }
   let(:open_conversation) do
-    Conversation.create!(inbox: inbox, contact: contact, contact_inbox: contact_inbox, status: :open, assignee: human_user)
+    conv = Conversation.create!(inbox: inbox, contact: contact, contact_inbox: contact_inbox, status: :open, assignee: human_user)
+    conv.update_column(:status, Conversation.statuses[:open]) # rubocop:disable Rails/SkipsModelValidations
+    conv.reload
   end
 
   def stub_active_bot(value)
@@ -134,6 +136,7 @@ RSpec.describe 'Conversation#return_to_bot!', type: :model do
 
     it 'dispatches CONVERSATION_HUMAN_HANDOFF exactly once' do
       captured_activity_params
+      allow(open_conversation).to receive(:dispatcher_dispatch)
       expect(open_conversation).to receive(:dispatcher_dispatch).with(Events::Types::CONVERSATION_HUMAN_HANDOFF).once
 
       open_conversation.return_to_bot!
@@ -144,12 +147,15 @@ RSpec.describe 'Conversation#return_to_bot!', type: :model do
     before { stub_active_bot(false) }
 
     it 'raises Conversations::InvalidHandoffError without changing state' do
+      conversation = open_conversation
+      initial_status = conversation.status
+      initial_assignee_id = conversation.assignee_id
       expect(Conversations::ActivityMessageJob).not_to receive(:perform_later)
 
-      expect { open_conversation.return_to_bot! }
+      expect { conversation.return_to_bot! }
         .to raise_error(Conversations::InvalidHandoffError, 'inbox has no agent bot connected')
-        .and not_change { open_conversation.reload.status }
-        .and not_change { open_conversation.reload.assignee_id }
+      expect(conversation.reload.status).to eq(initial_status)
+      expect(conversation.reload.assignee_id).to eq(initial_assignee_id)
     end
   end
 

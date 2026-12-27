@@ -2,6 +2,9 @@
 # contain production 310ec304 plus the urgent ordering correction.
 FROM ghcr.io/murilloimparavel/crcn-knowledge-crm@sha256:4ead1ff1179e01fbcc0698147ed8b758fc2caf3c94edd5fa5df548702e099c0c
 
+# Knowledge source ingestion uses Poppler to inspect page count and extract PDF text.
+RUN apk add --no-cache poppler-utils
+
 # Copy the complete application namespaces so new models, services, jobs, routes,
 # cron definitions and migrations cannot be omitted by an outdated file list.
 # Secrets stay in runtime environment; .dockerignore excludes .env files.

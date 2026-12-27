@@ -12,6 +12,7 @@ RSpec.describe AddTypeToContacts, type: :migration do
     end
 
     it 'creates contact_type_enum type' do
+      migration.down # Start before the later group enum migration.
       migration.up
 
       types = ActiveRecord::Base.connection.query('SELECT unnest(enum_range(NULL::contact_type_enum))')

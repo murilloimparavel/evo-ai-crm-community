@@ -38,7 +38,7 @@ RSpec.describe MessageTemplates::Template::CsatSurvey do
 
         context 'when conversation has matching label' do
           before do
-            conversation.update(cached_label_list: 'label1')
+            conversation.update!(label_list: ['label1'])
           end
 
           it 'returns true' do
@@ -48,7 +48,7 @@ RSpec.describe MessageTemplates::Template::CsatSurvey do
 
         context 'when conversation does not have matching label' do
           before do
-            conversation.update(cached_label_list: 'label2')
+            conversation.update!(label_list: ['label2'])
           end
 
           it 'returns false' do
@@ -392,7 +392,7 @@ RSpec.describe MessageTemplates::Template::CsatSurvey do
 
         context 'when last_activity_at is nil' do
           before do
-            conversation.update(last_activity_at: nil, updated_at: 31.minutes.ago)
+            allow(conversation).to receive_messages(last_activity_at: nil, updated_at: 31.minutes.ago)
             inbox.update(csat_config: {
               'survey_rules' => {
                 'triggers' => [
@@ -492,7 +492,7 @@ RSpec.describe MessageTemplates::Template::CsatSurvey do
 
         context 'when at least one trigger matches' do
           before do
-            conversation.update(cached_label_list: 'label1')
+            conversation.update!(label_list: ['label1'])
           end
 
           it 'returns true' do
@@ -502,7 +502,7 @@ RSpec.describe MessageTemplates::Template::CsatSurvey do
 
         context 'when no triggers match' do
           before do
-            conversation.update(cached_label_list: 'label2', last_activity_at: 10.minutes.ago)
+            conversation.update!(label_list: ['label2'], last_activity_at: 10.minutes.ago)
           end
 
           it 'returns false' do

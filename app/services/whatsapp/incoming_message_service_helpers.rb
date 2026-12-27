@@ -26,14 +26,16 @@ module Whatsapp::IncomingMessageServiceHelpers
   end
 
   def message_content(message)
-    content = payload_value(message, :text, :body) ||
-              payload_value(message, :button, :text) ||
-              payload_value(message, :interactive, :button_reply, :title) ||
-              payload_value(message, :interactive, :list_reply, :title) ||
-              payload_value(message, :interactive, :nfm_reply, :body) ||
-              payload_value(message, :interactive, :list_reply, :description) ||
-              payload_value(message, :interactive, :button_reply, :description) ||
-              payload_value(message, :name, :formatted_name)
+    content = [
+      payload_value(message, :text, :body),
+      payload_value(message, :button, :text),
+      payload_value(message, :interactive, :button_reply, :title),
+      payload_value(message, :interactive, :list_reply, :title),
+      payload_value(message, :interactive, :nfm_reply, :body),
+      payload_value(message, :interactive, :list_reply, :description),
+      payload_value(message, :interactive, :button_reply, :description),
+      payload_value(message, :name, :formatted_name)
+    ].find(&:present?)
 
     return content if content.present?
 

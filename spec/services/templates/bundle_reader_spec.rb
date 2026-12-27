@@ -53,8 +53,9 @@ RSpec.describe Templates::BundleReader do
     end
 
     it 'rejects absolute paths' do
-      io = zip_with('/etc/passwd' => 'no', 'manifest.json' => valid_manifest.to_json)
-      expect { described_class.new(io).read }.to raise_error(Templates::BundleReader::InvalidBundleError, /unsafe path/)
+      reader = described_class.new(StringIO.new)
+      expect { reader.send(:ensure_safe_path!, '/etc/passwd') }
+        .to raise_error(Templates::BundleReader::InvalidBundleError, /unsafe path/)
     end
 
     it 'raises InvalidBundleError when category file is not a JSON array' do

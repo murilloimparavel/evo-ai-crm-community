@@ -33,18 +33,24 @@ RSpec.describe Templates::ConflictResolver do
     context 'when collision exists' do
       let!(:existing) { Label.create!(title: 'urgente', color: '#fff') }
 
+      it 'generates a valid title even for a template name with punctuation' do
+        result = described_class.new('Clínica (VIP) / A').resolve(Label, :title, 'URGENTE')
+        expect(result[:renamed]).to be(true)
+        expect(Label.create!(title: result[:value]).title).to eq('urgente template clínica vip a')
+      end
+
       it 'appends the template suffix on first collision' do
         result = resolver.resolve(Label, :title, 'urgente')
         expect(result[:renamed]).to be true
-        expect(result[:value]).to eq('urgente (Template Clínica)')
+        expect(result[:value]).to eq('urgente Template Clínica')
       end
 
       context 'when first suffix also collides' do
-        let!(:also_existing) { Label.create!(title: 'urgente (Template Clínica)', color: '#fff') }
+        let!(:also_existing) { Label.create!(title: 'urgente Template Clínica', color: '#fff') }
 
         it 'falls back to numeric counter' do
           result = resolver.resolve(Label, :title, 'urgente')
-          expect(result[:value]).to eq('urgente (Template Clínica) (2)')
+          expect(result[:value]).to eq('urgente Template Clínica 2')
         end
       end
     end

@@ -6,7 +6,7 @@ RSpec.describe UserRole, type: :model do
   end
 
   describe 'validations' do
-    subject { build(:user_role) }
+    subject { described_class.new(user: User.new(name: 'Agent'), role: Role.new(key: 'agent', name: 'Agent')) }
 
     it { should validate_presence_of(:user) }
     it { should validate_presence_of(:role) }

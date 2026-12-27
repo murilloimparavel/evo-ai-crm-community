@@ -75,6 +75,8 @@ class Api::V1::EvoFlow::ContactEventsController < Api::V1::BaseController
   # skip_nil: prevents poisoning the cache with nil when the upstream id
   # is unknown to the CRM (e.g., a campaign created moments earlier).
   def enrich_campaign(id)
+    return unless Campaign.table_exists?
+
     Rails.cache.fetch("evo_flow:enrich:campaign:#{id}", expires_in: 60.seconds, skip_nil: true) do
       Campaign.find_by(id: id)&.name
     end

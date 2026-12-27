@@ -4,13 +4,15 @@ module ConfigTest
       api_key = GlobalConfigService.load('RESEND_API_SECRET', ENV.fetch('RESEND_API_KEY', nil))
       return { success: false, message: 'Resend API key not configured' } if api_key.blank?
 
-      client = Resend::Client.new(api_key: api_key)
-      client.domains.list
+      # Probe only this credential, without changing Resend.api_key for concurrent deliveries.
+      response = HTTParty.get('https://api.resend.com/domains',
+                              headers: { 'Authorization' => "Bearer #{api_key}" },
+                              timeout: 10, follow_redirects: false)
+      return { success: false, message: "Resend API error: HTTP #{response.code}" } unless response.success?
+
       { success: true, message: 'Resend API connection successful' }
-    rescue Resend::Error => e
-      { success: false, message: "Resend API error: #{e.message}" }
-    rescue StandardError => e
-      { success: false, message: "Resend connection failed: #{e.message}" }
+    rescue StandardError
+      { success: false, message: 'Resend connection failed' }
     end
   end
 end

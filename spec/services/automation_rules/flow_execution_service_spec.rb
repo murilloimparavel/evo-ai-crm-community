@@ -150,8 +150,7 @@ RSpec.describe AutomationRules::FlowExecutionService do
       before do
         stage_a
         Pipelines::ConversationService.new(pipeline: pipeline, user: nil).add_conversation(conversation)
-        allow(User).to receive(:where).and_call_original
-        allow(User).to receive(:where).with(type: 'SuperAdmin').and_return(double(first: created_by_user))
+        allow(User).to receive(:installation_super_admins).and_return(User.where(id: created_by_user.id))
       end
 
       it 'creates a task on the first pipeline_item' do

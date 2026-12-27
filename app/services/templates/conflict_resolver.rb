@@ -22,10 +22,12 @@ module Templates
       return { value: value, renamed: false } if value.blank?
       return { value: value, renamed: false } unless collision?(model_class, field, value, scope)
 
-      candidate = "#{value} (Template #{@template_name})"
+      label = model_class == Label && field.to_sym == :title
+      base = renamed_value(value, label)
+      candidate = base
       counter = 2
       while collision?(model_class, field, candidate, scope)
-        candidate = "#{value} (Template #{@template_name}) (#{counter})"
+        candidate = label ? "#{base} #{counter}" : "#{base} (#{counter})"
         counter += 1
         break if counter > 1000 # safety cap; nothing in v1 should hit this
       end
@@ -35,7 +37,14 @@ module Templates
 
     private
 
+    def renamed_value(value, label)
+      suffix = label ? @template_name.gsub(/[^\p{L}\p{N}]+/, ' ').strip : @template_name
+      label ? "#{value.strip} Template #{suffix}".strip : "#{value} (Template #{suffix})"
+    end
+
     def collision?(model_class, field, value, scope)
+      # Match Label's normalization before checking its unique index.
+      value = value.strip.downcase if model_class == Label && field.to_sym == :title
       relation = model_class.where(field => value)
       relation = relation.where(scope) if scope.any?
       relation.exists?

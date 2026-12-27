@@ -231,6 +231,8 @@ RSpec.describe Api::V1::PipelineItemsController, type: :controller do
     end
 
     context 'when the conversation is not in any pipeline (auto-assign)' do
+      before { conversation.pipeline_items.destroy_all }
+
       it 'creates a pipeline_item in the target pipeline at the target stage' do
         expect do
           patch :move_conversation, params: {

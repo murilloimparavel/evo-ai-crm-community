@@ -1,4 +1,5 @@
 require 'digest'
+require 'active_record/tasks/database_tasks'
 
 module FollowupEngineFixtures
   # Keep the complete multi-record integration scenario and its atomic safety assertions together.
@@ -11,7 +12,7 @@ module FollowupEngineFixtures
     contact = Contact.create!(name: 'Synthetic customer', email: "fixture-#{SecureRandom.hex(6)}@example.test")
     contact_inbox = ContactInbox.create!(inbox: inbox, contact: contact, source_id: SecureRandom.hex(8))
     conversation = Conversation.create!(inbox: inbox, contact: contact, contact_inbox: contact_inbox, status: :pending)
-    pipeline = Pipeline.create!(name: name, pipeline_type: 'custom', created_by: user)
+    pipeline = Pipeline.create!(name: "#{name} #{SecureRandom.hex(6)}", pipeline_type: 'custom', created_by: user)
     stage = PipelineStage.create!(pipeline: pipeline, name: stage_name, position: 1)
     item = PipelineItem.create!(pipeline: pipeline, pipeline_stage: stage, conversation: conversation)
     label = Label.create!(title: "#{label_name}_#{SecureRandom.hex(4)}")
@@ -51,6 +52,14 @@ module FollowupEngineFixtures
       template: template, campaign: campaign, incoming: incoming, anchor: anchor, evidence: evidence, execution: campaign.followup_executions.first }
   end
   # rubocop:enable Metrics/AbcSize, Metrics/MethodLength, Metrics/ParameterLists
+
+  def clean_followup_test_database!
+    database_name = ActiveRecord::Base.connection_db_config.database.to_s
+    raise 'Follow-up integration cleanup requires the Rails test environment' unless Rails.env.test?
+    raise 'Follow-up integration cleanup requires a test database' unless database_name.end_with?('_test')
+
+    ActiveRecord::Tasks::DatabaseTasks.truncate_all
+  end
 
   def fake_followup_snapshot
     { state: 'Synthetic minimized context', snapshot_hash: 'synthetic-hash', references: {}, valid_until: 5.minutes.from_now }

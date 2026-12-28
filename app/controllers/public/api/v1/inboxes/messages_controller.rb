@@ -26,7 +26,11 @@ class Public::Api::V1::Inboxes::MessagesController < Public::Api::V1::InboxesCon
                     status: :unprocessable_entity
     end
 
-    @message = @conversation.with_lock { persist_import_message }
+    @message = @conversation.with_lock do
+      raise ActionController::BadRequest, 'Invalid Stays binding' unless stays_bridge_authorized? && valid_stays_binding?
+
+      Conversation.no_touching { persist_import_message }
+    end
     render json: serialized_import_message, status: :ok
   rescue ActiveRecord::RecordInvalid => e
     render json: { error: e.record.errors.full_messages }, status: :unprocessable_entity
@@ -44,6 +48,11 @@ class Public::Api::V1::Inboxes::MessagesController < Public::Api::V1::InboxesCon
 
   def persist_import_message
     message = @conversation.messages.find_by(source_id: import_params[:source_id]) || @conversation.messages.new(import_message_params)
+    unless message.imported? && message.message_type == import_params[:message_type] && !message.private?
+      raise ActionController::BadRequest, 'Conflicting Stays replay'
+    end
+
+    message.stays_bridge_import = true
     refresh_import_content_notice(message)
     import_attachments(message)
     message.save! if message.new_record? || message.changed? || message.attachments.any?(&:new_record?)
@@ -146,7 +155,7 @@ class Public::Api::V1::Inboxes::MessagesController < Public::Api::V1::InboxesCon
     content_attributes[:stays_bridge_attachment_notice] = true if attachment_notice_requested?
 
     {
-      sender: nil,
+      sender: import_params[:message_type] == 'incoming' ? @contact_inbox.contact : nil,
       content: import_params[:content],
       inbox_id: @conversation.inbox_id,
       message_type: import_params[:message_type],
@@ -158,14 +167,33 @@ class Public::Api::V1::Inboxes::MessagesController < Public::Api::V1::InboxesCon
   end
 
   def import_params
-    @import_params ||= params.permit(:content, :source_id, :message_type, :external_created_at, :attachment_notice)
+    @import_params ||= params.permit(:content, :source_id, :message_type, :external_created_at, :attachment_notice, :stays_author_role)
   end
 
   def attachment_notice_requested?
     ActiveModel::Type::Boolean.new.cast(import_params[:attachment_notice])
   end
 
+  # The contact is derived from the authenticated conversation, never from sender params.
+  def valid_stays_binding?
+    attrs = @conversation.custom_attributes
+    channel = attrs['stays_channel']
+    thread = attrs['stays_thread_id']
+    return false unless thread.is_a?(String) && thread.present?
+
+    binding = @contact_inbox.lock!
+    source = "stays-#{channel}-#{Digest::SHA256.hexdigest([channel, thread].join("\0"))[0, 32]}"
+    binding.source_id == source && attrs['stays_contact_source_id'] == source &&
+      binding.id == @conversation.contact_inbox_id && binding.contact_id == @conversation.contact_id &&
+      binding.inbox_id == @conversation.inbox_id && binding.inbox_id == @inbox_channel.inbox.id &&
+      import_params[:source_id].to_s.match?(/\Astays:#{Regexp.escape(channel)}:[a-f0-9]{64}\z/)
+  end
+
   def valid_import_params?
+    expected_role = import_params[:message_type] == 'incoming' ? 'guest' : 'agency'
+    return false if params.key?(:stays_author_role) && import_params[:stays_author_role] != expected_role
+
+
     import_params[:content].present? && import_params[:source_id].present? &&
       %w[incoming outgoing].include?(import_params[:message_type]) && parsed_external_created_at.present?
   rescue ArgumentError, TypeError

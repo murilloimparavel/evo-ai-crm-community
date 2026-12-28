@@ -35,11 +35,15 @@ RSpec.describe 'Public Inbound Messages API', type: :request do
   end
 
   describe 'POST import' do
+    let(:channel) { 'airbnb' }
+    let(:thread_id) { 'fixture-thread' }
+    let(:session_source) { "stays-#{channel}-#{Digest::SHA256.hexdigest([channel, thread_id].join("\0"))[0, 32]}" }
+    let(:contact_inbox) { ContactInbox.create!(inbox: inbox, contact: contact, source_id: session_source) }
     let(:bridge_token) { "synthetic-airbnb-bridge-token-#{('x' * 32)}" }
     let(:payload) do
       {
         content: 'reply sent outside the CRM',
-        source_id: 'stays:airbnb:stable-source-id',
+        source_id: "stays:#{channel}:#{'a' * 64}",
         message_type: 'outgoing',
         external_created_at: '2026-10-14T21:25:26.000Z'
       }
@@ -57,7 +61,8 @@ RSpec.describe 'Public Inbound Messages API', type: :request do
     end
 
     before do
-      conversation.update!(custom_attributes: { stays_bridge_managed: true, stays_channel: 'airbnb' })
+      conversation.update!(custom_attributes: { stays_bridge_managed: true, stays_channel: channel, stays_thread_id: thread_id,
+                                                stays_contact_source_id: session_source })
     end
 
     it 'persists imported direction and external timestamp and returns the message ID', :aggregate_failures do
@@ -71,6 +76,7 @@ RSpec.describe 'Public Inbound Messages API', type: :request do
       expect(json['id']).to eq(message.id)
       expect(json['message_type']).to eq('outgoing')
       expect(message).to be_imported
+      expect(message.sender).to be_nil
       expect(message).to be_outgoing
       expect(message.external_created_at).to eq(payload[:external_created_at])
       expect(message.created_at.utc.iso8601(3)).to eq(payload[:external_created_at])
@@ -92,6 +98,9 @@ RSpec.describe 'Public Inbound Messages API', type: :request do
     it 'adds an image to an existing imported message only once on replay' do
       post import_path, params: payload, headers: bridge_headers, as: :json
       message = conversation.messages.last
+      expect_any_instance_of(Message).not_to receive(:publish_message_updated)
+      expect_any_instance_of(Message).not_to receive(:dispatch_update_event)
+      expect(PipelineClassification::ModelHooks).not_to receive(:message_updated)
       2.times do
         file = fixture_file_upload('product_image.png', 'image/png')
         post import_path, params: payload.merge(attachments: [file], attachment_ids: ['file-1']), headers: bridge_headers
@@ -99,6 +108,73 @@ RSpec.describe 'Public Inbound Messages API', type: :request do
       end
       expect(message.reload.attachments.count).to eq(1)
       expect(conversation.messages.count).to eq(1)
+    end
+
+    it 'binds only the real contact without changing contacts or running live hooks' do
+      original = contact.reload.attributes
+      conversation_before = conversation.reload.attributes
+      expect(PipelineClassification::ModelHooks).not_to receive(:message_created)
+      expect(Followups::Lifecycle).not_to receive(:message_created)
+      expect_any_instance_of(Message).not_to receive(:execute_after_create_commit_callbacks)
+      expect_any_instance_of(Message).not_to receive(:publish_message_created)
+      expect_any_instance_of(Message).not_to receive(:journal_bot_runtime_event)
+      post import_path, params: payload.merge(message_type: 'incoming', stays_author_role: 'guest',
+                                              sender_type: 'User', sender_id: SecureRandom.uuid), headers: bridge_headers, as: :json
+      expect(response).to have_http_status(:ok)
+      message = conversation.messages.last
+      expect(message).to be_imported
+      expect(message.sender).to eq(contact)
+      expect(contact.reload.attributes).to eq(original)
+      expect(conversation.reload.attributes).to eq(conversation_before)
+    end
+
+    context 'with Expedia guest messages' do
+      let(:channel) { 'expedia' }
+      let(:bridge_env_key) { 'STAYS_BRIDGE_EXPEDIA_IMPORT_TOKEN' }
+
+      it 'assigns the bound contact even with the previous Bridge payload' do
+        post import_path, params: payload.merge(message_type: 'incoming'), headers: bridge_headers, as: :json
+        expect(response).to have_http_status(:ok)
+        expect(conversation.messages.last.sender).to eq(contact)
+      end
+    end
+
+    it 'rejects a changed thread identifier' do
+      conversation.update!(custom_attributes: conversation.custom_attributes.merge('stays_thread_id' => 'different'))
+      post import_path, params: payload.merge(message_type: 'incoming'), headers: bridge_headers, as: :json
+      expect(response).to have_http_status(:bad_request)
+      expect(conversation.messages).to be_empty
+    end
+
+    it 'rejects another session for the same guest without importing' do
+      other = ContactInbox.create!(contact: contact, inbox: inbox, source_id: 'different-session')
+      wrong_path = import_path.sub(session_source, other.source_id)
+      post wrong_path, params: payload.merge(message_type: 'incoming'), headers: bridge_headers, as: :json
+      expect(response).to have_http_status(:bad_request)
+      expect(conversation.messages).to be_empty
+    end
+
+    it 'rejects a replay with a different direction' do
+      post import_path, params: payload, headers: bridge_headers, as: :json
+      post import_path, params: payload.merge(message_type: 'incoming'), headers: bridge_headers, as: :json
+      expect(response).to have_http_status(:bad_request)
+      expect(conversation.messages.reload.count).to eq(1)
+      expect(conversation.messages.last.sender).to be_nil
+    end
+
+    it 'does not backfill old imports on retry' do
+      post import_path, params: payload.merge(message_type: 'incoming'), headers: bridge_headers, as: :json
+      message = conversation.messages.last
+      message.update_columns(sender_type: nil, sender_id: nil)
+      post import_path, params: payload.merge(message_type: 'incoming'), headers: bridge_headers, as: :json
+      expect(response).to have_http_status(:ok)
+      expect(message.reload.sender).to be_nil
+    end
+
+    it 'rejects a conflicting author role' do
+      post import_path, params: payload.merge(stays_author_role: 'guest'), headers: bridge_headers, as: :json
+      expect(response).to have_http_status(:unprocessable_entity)
+      expect(conversation.messages).to be_empty
     end
 
     it 'imports a new incoming image and deduplicates a repeated upload' do
@@ -109,6 +185,7 @@ RSpec.describe 'Public Inbound Messages API', type: :request do
       end
       expect(conversation.messages.count).to eq(1)
       expect(conversation.messages.last.attachments.count).to eq(1)
+      expect(conversation.messages.last.sender).to eq(contact)
     end
 
     it 'updates a prior unsupported-attachment notice when a retry imports the file' do
@@ -172,7 +249,11 @@ RSpec.describe 'Public Inbound Messages API', type: :request do
       booking_token = "synthetic-booking-bridge-token-#{('y' * 32)}"
       original = ENV.fetch('STAYS_BRIDGE_BOOKINGCOM_IMPORT_TOKEN', nil)
       ENV['STAYS_BRIDGE_BOOKINGCOM_IMPORT_TOKEN'] = booking_token
-      conversation.update!(custom_attributes: { stays_bridge_managed: true, stays_channel: 'bookingcom' })
+      booking_source = "stays-bookingcom-#{Digest::SHA256.hexdigest(['bookingcom', thread_id].join("\0"))[0, 32]}"
+      contact_inbox.update!(source_id: booking_source)
+      conversation.update!(custom_attributes: { stays_bridge_managed: true, stays_channel: 'bookingcom', stays_thread_id: thread_id,
+                                                stays_contact_source_id: booking_source })
+      payload[:source_id] = "stays:bookingcom:#{'a' * 64}"
 
       post import_path, params: payload, headers: bridge_headers, as: :json
       expect(response).to have_http_status(:unauthorized)
@@ -180,6 +261,10 @@ RSpec.describe 'Public Inbound Messages API', type: :request do
       post import_path, params: payload, headers: { 'X-Stays-Bridge-Token' => booking_token }, as: :json
       expect(response).to have_http_status(:ok)
       expect(conversation.messages.last.source_id).to eq(payload[:source_id])
+      incoming = payload.merge(message_type: 'incoming', stays_author_role: 'guest', source_id: "stays:bookingcom:#{'b' * 64}")
+      post import_path, params: incoming, headers: { 'X-Stays-Bridge-Token' => booking_token }, as: :json
+      expect(response).to have_http_status(:ok)
+      expect(conversation.messages.find_by!(source_id: incoming[:source_id]).sender).to eq(contact)
     ensure
       original.nil? ? ENV.delete('STAYS_BRIDGE_BOOKINGCOM_IMPORT_TOKEN') : ENV['STAYS_BRIDGE_BOOKINGCOM_IMPORT_TOKEN'] = original
     end

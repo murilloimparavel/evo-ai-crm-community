@@ -140,16 +140,24 @@ class Message < ApplicationRecord
 
   after_create :journal_bot_runtime_event, unless: :imported?
   after_create_commit :execute_after_create_commit_callbacks, unless: :imported?
-  after_create :invalidate_followup_cycle
-  after_update :invalidate_followup_content
-  after_create_commit -> { PipelineClassification::ModelHooks.message_created(self) }
-  after_update_commit -> { PipelineClassification::ModelHooks.message_updated(self) }
+  after_create :invalidate_followup_cycle, unless: :stays_bridge_import?
+  after_update :invalidate_followup_content, unless: :stays_bridge_import?
+  after_create_commit -> { PipelineClassification::ModelHooks.message_created(self) }, unless: :stays_bridge_import?
+  after_update_commit -> { PipelineClassification::ModelHooks.message_updated(self) }, unless: :stays_bridge_import?
   after_destroy_commit -> { PipelineClassification::ModelHooks.message_destroyed(self) }
   after_create_commit :publish_message_created, unless: :imported?
   after_create_commit :sync_message_event, unless: :imported?
-  after_update_commit :dispatch_update_event
-  after_update_commit :publish_message_updated
+  after_update_commit :dispatch_update_event, unless: :stays_bridge_import?
+  after_update_commit :publish_message_updated, unless: :stays_bridge_import?
   after_destroy_commit :publish_message_deleted
+
+  # Only set by the authenticated Stays import, including attachment retries.
+  # A later, ordinary edit loads a fresh instance and keeps its normal callbacks.
+  attr_writer :stays_bridge_import
+
+  def stays_bridge_import?
+    imported? && @stays_bridge_import == true
+  end
 
   def invalidate_followup_cycle
     Followups::Lifecycle.message_created(self)

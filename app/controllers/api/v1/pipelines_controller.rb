@@ -50,6 +50,7 @@ class Api::V1::PipelinesController < Api::V1::BaseController
         @pipelines,
         include_stages: true,
         include_items: false,
+        summarize_all_items: true,
         include_services_info: true
       ),
       message: 'Pipelines retrieved successfully'

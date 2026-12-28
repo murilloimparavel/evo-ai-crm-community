@@ -494,7 +494,7 @@ class Message < ApplicationRecord
   def unattended_system_opening?
     transition = conversation.messages.activity.where("content_attributes::text LIKE '%status_change%'")
                              .reorder(created_at: :desc).first
-    change = transition&.content_attributes&.dig('status_change')
+    change = transition&.content_attributes_for_egress&.dig('status_change')
     return false unless change.is_a?(Hash) && change['from'] == 'pending' && change['to'] == 'open'
     return false unless %w[system automation].include?(change.dig('actor', 'type'))
 

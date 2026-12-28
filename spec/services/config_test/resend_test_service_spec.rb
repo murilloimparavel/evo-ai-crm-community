@@ -1,4 +1,5 @@
 require 'rails_helper'
+require 'webmock/rspec'
 
 RSpec.describe ConfigTest::ResendTestService do
   subject { described_class.new.call }
@@ -28,10 +29,9 @@ RSpec.describe ConfigTest::ResendTestService do
       before do
         allow(GlobalConfigService).to receive(:load).with('RESEND_API_SECRET', anything).and_return('re_valid_key')
 
-        domains = instance_double('Resend::Domains')
-        client = instance_double(Resend::Client, domains: domains)
-        allow(Resend::Client).to receive(:new).with(api_key: 're_valid_key').and_return(client)
-        allow(domains).to receive(:list).and_return([])
+        stub_request(:get, 'https://api.resend.com/domains')
+          .with(headers: { 'Authorization' => 'Bearer re_valid_key' })
+          .to_return(status: 200, body: '{}')
       end
 
       it 'returns success' do
@@ -43,11 +43,9 @@ RSpec.describe ConfigTest::ResendTestService do
       before do
         allow(GlobalConfigService).to receive(:load).with('RESEND_API_SECRET', anything).and_return('re_invalid_key')
 
-        client = instance_double(Resend::Client)
-        domains = instance_double('Resend::Domains')
-        allow(Resend::Client).to receive(:new).and_return(client)
-        allow(client).to receive(:domains).and_return(domains)
-        allow(domains).to receive(:list).and_raise(Resend::Error.new('Invalid API key'))
+        stub_request(:get, 'https://api.resend.com/domains')
+          .with(headers: { 'Authorization' => 'Bearer re_invalid_key' })
+          .to_return(status: 403, body: '{}')
       end
 
       it 'returns failure with Resend error' do
@@ -59,7 +57,7 @@ RSpec.describe ConfigTest::ResendTestService do
     context 'when an unexpected error occurs' do
       before do
         allow(GlobalConfigService).to receive(:load).with('RESEND_API_SECRET', anything).and_return('re_valid_key')
-        allow(Resend::Client).to receive(:new).and_raise(StandardError.new('Connection error'))
+        stub_request(:get, 'https://api.resend.com/domains').to_timeout
       end
 
       it 'returns failure with generic error' do

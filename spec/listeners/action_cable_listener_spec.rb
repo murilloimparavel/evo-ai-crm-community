@@ -89,7 +89,7 @@ RSpec.describe ActionCableListener do
   describe '#message_created — PII masking when Current.user is nil (CB-2)' do
     before do
       Current.reset
-      Current.account = { 'settings' => { 'mask_contact_pii' => true } }
+      Current.account = { 'id' => 1, 'settings' => { 'mask_contact_pii' => true } }
     end
 
     after { Current.reset }
@@ -146,6 +146,7 @@ RSpec.describe ActionCableListener do
       Current.reset
       Current.account = { 'settings' => { 'mask_contact_pii' => true } }
       Current.user = instance_double('User', administrator?: true, name: 'Admin', push_event_data: { id: 1, name: 'Admin', type: 'user' })
+      allow(listener).to receive(:single_tenant_account).and_return({ 'id' => 1 })
     end
 
     after { Current.reset }

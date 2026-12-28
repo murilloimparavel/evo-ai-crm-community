@@ -395,15 +395,15 @@ RSpec.describe EvoFlow::ContactEventsListener do
       listener.contact_created(data: { contact: contact })
 
       traits = EvoFlow::PublishEventWorker.jobs.last['args'][1]['traits']
-      expect(traits['amount']).to eq('1.5')
+      expect(traits.dig('customAttributes', 'amount')).to eq('1.5')
     end
 
     it 'serialises Time as ISO8601 String' do
       listener.contact_created(data: { contact: contact })
 
       traits = EvoFlow::PublishEventWorker.jobs.last['args'][1]['traits']
-      expect(traits['last_seen']).to start_with('2026-05-20T09:30:15')
-      expect(traits['last_seen']).to end_with('Z')
+      expect(traits.dig('customAttributes', 'last_seen')).to start_with('2026-05-20T09:30:15')
+      expect(traits.dig('customAttributes', 'last_seen')).to end_with('Z')
     end
   end
 

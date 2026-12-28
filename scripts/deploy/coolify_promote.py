@@ -1,19 +1,13 @@
 #!/usr/bin/env python3
-"""Promote a digest-pinned CRM image to a Coolify Service Compose with automatic rollback.
+"""Offline Compose planning and read-only Coolify health checks.
 
-Only updates the `image:` line for the requested Compose services (default:
-evocrm_crm and evocrm_crm_sidekiq), preserving all other services, env vars,
-volumes, and labels untouched. Refuses mutable tags (requires @sha256:...).
+Production changes belong to the aggregator's selective promotion workflow.
 """
 
 from __future__ import annotations
 
-import argparse
-import base64
 import json
-import os
 import re
-import sys
 import time
 import urllib.error
 import urllib.request
@@ -93,21 +87,12 @@ def replace_service_images(
     return "".join(out), updated
 
 
-def coolify_request(
-    base_url: str, token: str, method: str, path: str, payload: dict | None = None
-) -> dict:
-    url = f"{base_url.rstrip('/')}/api/v1{path}"
-    data = json.dumps(payload).encode("utf-8") if payload is not None else None
-    headers = {
-        "Authorization": f"Bearer {token}",
-        "Accept": "application/json",
-    }
-    if data is not None:
-        headers["Content-Type"] = "application/json"
-    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+def fetch_service(base_url: str, token: str, service_uuid: str) -> dict:
+    url = f"{base_url.rstrip('/')}/api/v1/services/{service_uuid}"
+    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+    req = urllib.request.Request(url, headers=headers, method="GET")
     with urllib.request.urlopen(req, timeout=30) as resp:
-        body = resp.read().decode("utf-8")
-        return json.loads(body) if body else {}
+        return json.load(resp)
 
 
 def services_are_healthy(service_payload: dict, target_services: Iterable[str]) -> tuple[bool, dict[str, str]]:
@@ -135,7 +120,7 @@ def wait_for_coolify_health(
     consecutive = 0
     while time.monotonic() < deadline:
         try:
-            service = coolify_request(base_url, token, "GET", f"/services/{service_uuid}")
+            service = fetch_service(base_url, token, service_uuid)
             healthy, statuses = services_are_healthy(service, targets)
             if healthy:
                 consecutive += 1
@@ -152,70 +137,5 @@ def wait_for_coolify_health(
     return False
 
 
-def patch_and_restart(base_url: str, token: str, service_uuid: str, compose_raw: str) -> None:
-    encoded = base64.b64encode(compose_raw.encode("utf-8")).decode("ascii")
-    coolify_request(
-        base_url,
-        token,
-        "PATCH",
-        f"/services/{service_uuid}",
-        {"docker_compose_raw": encoded},
-    )
-    coolify_request(base_url, token, "POST", f"/services/{service_uuid}/restart")
-
-
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Promote CRM digest image to Coolify Service")
-    parser.add_argument("--image", required=True, help="Digest-pinned image (image@sha256:...)")
-    parser.add_argument(
-        "--services",
-        default="evocrm_crm,evocrm_crm_sidekiq",
-        help="Comma-separated compose service names to update",
-    )
-    parser.add_argument("--base-url", default=os.environ.get("COOLIFY_BASE_URL", ""))
-    parser.add_argument("--service-uuid", default=os.environ.get("COOLIFY_SERVICE_UUID", ""))
-    parser.add_argument("--health-url", default=os.environ.get("COOLIFY_CRM_HEALTH_URL", ""))
-    parser.add_argument("--timeout", type=int, default=240)
-    parser.add_argument("--dry-run", action="store_true")
-    args = parser.parse_args(argv)
-
-    token = os.environ.get("COOLIFY_API_TOKEN", "")
-    if not args.base_url or not args.service_uuid or not token:
-        print("Missing COOLIFY_BASE_URL, COOLIFY_SERVICE_UUID, or COOLIFY_API_TOKEN", file=sys.stderr)
-        return 2
-
-    validate_digest_image(args.image)
-    targets = [s.strip() for s in args.services.split(",") if s.strip()]
-
-    service = coolify_request(args.base_url, token, "GET", f"/services/{args.service_uuid}")
-    previous_compose = service.get("docker_compose_raw", "")
-    if not previous_compose:
-        print("Coolify service returned empty docker_compose_raw", file=sys.stderr)
-        return 1
-
-    new_compose, updated = replace_service_images(previous_compose, targets, args.image)
-    print(f"Prepared compose update for services={sorted(updated)} image={args.image}")
-
-    if args.dry_run:
-        print("Dry run enabled; skipping Coolify PATCH and restart.")
-        return 0
-
-    patch_and_restart(args.base_url, token, args.service_uuid, new_compose)
-    print("Coolify PATCH and restart triggered; waiting for target services to report running:healthy...")
-
-    # Give Coolify/Docker a brief grace period to pull image and start recreating containers.
-    time.sleep(20)
-    if not wait_for_coolify_health(
-        args.base_url, token, args.service_uuid, targets, timeout_seconds=args.timeout
-    ):
-        print("Healthcheck failed! Rolling back to previous docker_compose_raw...", file=sys.stderr)
-        patch_and_restart(args.base_url, token, args.service_uuid, previous_compose)
-        print("Rollback triggered.", file=sys.stderr)
-        return 1
-
-    print("Promotion succeeded.")
-    return 0
-
-
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit("Direct promotion retired. Use the aggregator staging and selective release workflow.")

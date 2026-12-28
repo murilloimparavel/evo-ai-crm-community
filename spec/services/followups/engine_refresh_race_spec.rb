@@ -1,5 +1,4 @@
 require 'rails_helper'
-require 'database_cleaner/active_record'
 require 'timeout'
 require_relative '../../support/followup_engine_fixtures'
 
@@ -11,9 +10,10 @@ RSpec.describe 'Followup refresh racing with incoming' do
   self.use_transactional_tests = false
 
   around do |example|
-    cleaner = DatabaseCleaner[:active_record]
-    cleaner.strategy = :truncation
-    cleaner.cleaning { example.run }
+    clean_followup_test_database!
+    example.run
+  ensure
+    clean_followup_test_database!
   end
 
   before do

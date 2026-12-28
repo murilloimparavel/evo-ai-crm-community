@@ -140,16 +140,24 @@ class Message < ApplicationRecord
 
   after_create :journal_bot_runtime_event, unless: :imported?
   after_create_commit :execute_after_create_commit_callbacks, unless: :imported?
-  after_create :invalidate_followup_cycle
-  after_update :invalidate_followup_content
-  after_create_commit -> { PipelineClassification::ModelHooks.message_created(self) }
-  after_update_commit -> { PipelineClassification::ModelHooks.message_updated(self) }
+  after_create :invalidate_followup_cycle, unless: :stays_bridge_import?
+  after_update :invalidate_followup_content, unless: :stays_bridge_import?
+  after_create_commit -> { PipelineClassification::ModelHooks.message_created(self) }, unless: :stays_bridge_import?
+  after_update_commit -> { PipelineClassification::ModelHooks.message_updated(self) }, unless: :stays_bridge_import?
   after_destroy_commit -> { PipelineClassification::ModelHooks.message_destroyed(self) }
   after_create_commit :publish_message_created, unless: :imported?
   after_create_commit :sync_message_event, unless: :imported?
-  after_update_commit :dispatch_update_event
-  after_update_commit :publish_message_updated
+  after_update_commit :dispatch_update_event, unless: :stays_bridge_import?
+  after_update_commit :publish_message_updated, unless: :stays_bridge_import?
   after_destroy_commit :publish_message_deleted
+
+  # Only set by the authenticated Stays import, including attachment retries.
+  # A later, ordinary edit loads a fresh instance and keeps its normal callbacks.
+  attr_writer :stays_bridge_import
+
+  def stays_bridge_import?
+    imported? && @stays_bridge_import == true
+  end
 
   def invalidate_followup_cycle
     Followups::Lifecycle.message_created(self)
@@ -387,6 +395,10 @@ class Message < ApplicationRecord
     return unless conversation&.inbox&.active_bot?
     return if private? # Skip private messages (internal notes)
 
+    # The journal chooses exactly one route after rechecking eligibility.
+    # A second job here could race a label change and duplicate a runtime turn.
+    return if incoming? && BotRuntime::Config.enabled? && BotRuntime::MessageEvent.exists?(message_id: id)
+
     # Check if message was processed by the agent using agent_bot_inbox configuration
     if agent_bot_processes_message?
       # Message will be processed by agent and already saved in AI processor
@@ -453,9 +465,44 @@ class Message < ApplicationRecord
   def reopen_conversation
     return if conversation.muted? || !incoming?
 
+    restore_unowned_bot_conversation if conversation.open?
     conversation.open! if conversation.snoozed?
     reopen_pending_conversation
     reopen_resolved_conversation if conversation.resolved?
+  end
+
+  # Never infer an automatic reopening solely from missing ownership. The
+  # latest recorded status transition must confirm it; ambiguity stays human.
+  def restore_unowned_bot_conversation
+    return unless !private? && sender_type == 'Contact' && conversation.assignee_id.nil? && conversation.team_id.nil?
+    return unless conversation.label_list.include?('crcn_ia_conversando')
+
+    conversation.with_lock do
+      next unless conversation.open? && !conversation.muted? && conversation.assignee_id.nil? && conversation.team_id.nil?
+      next unless conversation.label_list.include?('crcn_ia_conversando')
+      next if conversation.label_list.include?('crcn_humano_atendendo')
+
+      binding = conversation.inbox.agent_bot_inbox
+      next unless binding&.active? && binding.allows_conversation_status?(:pending)
+      next if binding.has_ignored_labels?(conversation) || !binding.allows_conversation_labels?(conversation)
+      next unless unattended_system_opening?
+
+      conversation.pending!
+    end
+  end
+
+  def unattended_system_opening?
+    transition = conversation.messages.activity.where("content_attributes::text LIKE '%status_change%'")
+                             .reorder(created_at: :desc).first
+    change = transition&.content_attributes_for_egress&.dig('status_change')
+    return false unless change.is_a?(Hash) && change['from'] == 'pending' && change['to'] == 'open'
+    return false unless %w[system automation].include?(change.dig('actor', 'type'))
+
+    # An echo from WhatsApp may lack a sender. Treat it as human until proven otherwise.
+    conversation.messages.where('created_at >= ?', transition.created_at).where(
+      "sender_type = 'User' OR (message_type = ? AND private = FALSE AND COALESCE(sender_type, '') <> 'AgentBot')",
+      Message.message_types.fetch('outgoing')
+    ).none?
   end
 
   def reopen_pending_conversation

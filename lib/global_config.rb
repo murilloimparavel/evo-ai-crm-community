@@ -39,10 +39,18 @@ class GlobalConfig
 
     private
 
+    # Only the static schema is shared. Values still follow the normal Redis
+    # invalidation and database fallback on every lookup.
+    def config_types
+      # The first definition wins, matching the previous Array#find lookup.
+      @config_types ||= ConfigLoader.new.general_configs.reverse_each.to_h do |entry|
+        [entry['name'], entry['type']]
+      end.freeze
+    end
+
     def typecast_config(config)
-      general_configs = ConfigLoader.new.general_configs
       config.each do |config_key, config_value|
-        config_type = general_configs.find { |c| c['name'] == config_key }&.dig('type')
+        config_type = config_types[config_key]
         # Only typecast if value is not nil (nil means not set, should remain nil)
         if config_type == 'boolean' && !config_value.nil?
           config[config_key] = ActiveRecord::Type::Boolean.new.cast(config_value)

@@ -8,7 +8,7 @@ RSpec.describe 'GET /api/v1/contacts/:contact_id/events', type: :request do
   let(:integration_key) { 'spec-integration-key' }
   let(:headers) { { 'X-Service-Token' => service_token } }
   let(:contact_id) { SecureRandom.uuid }
-  let(:base_url) { ENV.fetch('EVO_FLOW_API_URL', 'http://evo-flow:3000/api/v1') }
+  let(:base_url) { ENV.fetch('EVO_FLOW_API_URL', 'http://evo-flow:3334/api/v1') }
   let(:events_url) { "#{base_url}/contacts/#{contact_id}/events" }
 
   around do |example|
@@ -27,6 +27,14 @@ RSpec.describe 'GET /api/v1/contacts/:contact_id/events', type: :request do
 
   def json_response
     response.parsed_body
+  end
+
+  def stub_campaign_model(campaign)
+    campaign_model = Class.new
+    campaign_model.define_singleton_method(:table_exists?) { true }
+    campaign_model.define_singleton_method(:find_by) { |id:| campaign if id == '7' }
+    stub_const('Campaign', campaign_model)
+    campaign_model
   end
 
   describe 'AC1 — happy path proxy' do
@@ -48,12 +56,14 @@ RSpec.describe 'GET /api/v1/contacts/:contact_id/events', type: :request do
   end
 
   describe 'AC2 — enrich campaign_name' do
-    it 'enriches each event with campaign_name from Postgres' do
-      campaign = Campaign.create!(title: 'BF', name: "black-friday-#{SecureRandom.hex(2)}", type: 'Default')
+    it 'enriches each event with the resolved campaign name' do
+      campaign = double('Campaign', name: 'black-friday') # rubocop:disable RSpec/VerifiedDoubles
+      campaign_model = stub_campaign_model(campaign)
+      expect(campaign_model).to receive(:find_by).with(id: '7').once.and_call_original
       stub_request(:get, events_url)
         .to_return(
           status: 200,
-          body: { events: [{ id: 'e1', properties: { 'campaign_id' => campaign.id } }] }.to_json,
+          body: { events: [{ id: 'e1', properties: { 'campaign_id' => '7' } }] }.to_json,
           headers: { 'Content-Type' => 'application/json' }
         )
 
@@ -65,16 +75,17 @@ RSpec.describe 'GET /api/v1/contacts/:contact_id/events', type: :request do
   end
 
   describe 'AC3 — cache (Rails.cache hit)' do
-    it 'hits Postgres exactly once across two requests and both responses are enriched' do
-      campaign = Campaign.create!(title: 'BF', name: "cached-#{SecureRandom.hex(2)}", type: 'Default')
+    it 'resolves campaign name once across two requests and enriches both responses' do
+      campaign = double('Campaign', name: 'cached-campaign') # rubocop:disable RSpec/VerifiedDoubles
+      campaign_model = stub_campaign_model(campaign)
       stub_request(:get, events_url)
         .to_return(
           status: 200,
-          body: { events: [{ properties: { 'campaign_id' => campaign.id } }] }.to_json,
+          body: { events: [{ properties: { 'campaign_id' => '7' } }] }.to_json,
           headers: { 'Content-Type' => 'application/json' }
         )
 
-      expect(Campaign).to receive(:find_by).once.and_call_original
+      expect(campaign_model).to receive(:find_by).with(id: '7').once.and_call_original
 
       get "/api/v1/contacts/#{contact_id}/events", headers: headers
       expect(response).to have_http_status(:ok)

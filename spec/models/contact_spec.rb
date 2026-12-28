@@ -36,7 +36,12 @@ RSpec.describe Contact, type: :model do
   end
 
   describe '#assign_to_default_pipeline' do
-    let!(:pipeline) { Pipeline.create!(name: 'Default', pipeline_type: 'sales', is_default: true, created_by: User.create!(email: 'dev@example.com', name: 'Dev')) }
+    let!(:pipeline) do
+      created = Pipeline.create!(name: 'Default', pipeline_type: 'sales', is_default: true,
+                                 created_by: User.create!(email: 'dev@example.com', name: 'Dev'))
+      PipelineStage.create!(pipeline: created, name: 'New', position: 1)
+      created
+    end
 
     it 'skips pipeline assignment for group contacts' do
       expect { group_contact }.not_to change(PipelineItem, :count)

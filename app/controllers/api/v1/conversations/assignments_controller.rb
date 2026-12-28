@@ -1,11 +1,14 @@
 class Api::V1::Conversations::AssignmentsController < Api::V1::Conversations::BaseController
   require_permissions({
-    create: 'conversations.update'
+    create: 'conversations.update',
+    claim: 'conversations.update'
   })
 
   # assigns agent/team to a conversation
   def create
-    if params.key?(:assignee_id)
+    if service_authenticated? && params[:bot_handoff] == true
+      assign_for_handoff
+    elsif params.key?(:assignee_id)
       set_agent
     elsif params.key?(:team_id)
       set_team
@@ -18,7 +21,49 @@ class Api::V1::Conversations::AssignmentsController < Api::V1::Conversations::Ba
     end
   end
 
+  # A retry by the same agent is safe. Never use set_agent here.
+  def claim
+    id = params[:assignee_id]
+    return unresolvable_id(:assignee_id, 'Assignee not found') unless id.is_a?(String) && id.present?
+
+    agent = User.find_by(id: id)
+    return unresolvable_id(:assignee_id, 'Assignee not found') unless agent
+
+    return render json: { error: 'conversation_unavailable' }, status: :conflict unless claim_for(agent)
+
+    render json: { conversation_id: @conversation.id, assignee_id: agent.id }, status: :ok
+  end
+
   private
+
+  # A delayed tool invocation must not replace a human who has already
+  # claimed the conversation or change the owner of a closed conversation.
+  def assign_for_handoff
+    @conversation.with_lock do
+      fields = %i[assignee_id team_id].select { |field| params.key?(field) }
+      field = fields.first
+      valid = fields.one? && params[field].is_a?(String) && params[field].present?
+      valid &&= @conversation.pending? || @conversation.open?
+      valid &&= @conversation[field].blank? || @conversation[field] == params[field]
+      valid &&= @conversation.assignee_id.blank? if field == :team_id
+      unless valid
+        render json: { code: 'ERR_HANDOFF_DESTINATION' }, status: :conflict
+        next
+      end
+
+      field == :assignee_id ? set_agent : set_team
+    end
+  end
+
+  def claim_for(agent)
+    @conversation.with_lock do
+      next false unless @conversation.open? || @conversation.pending?
+      next false if @conversation.assignee_id.present? && @conversation.assignee_id != agent.id
+
+      @conversation.update!(assignee: agent) if @conversation.assignee_id.nil?
+      true
+    end
+  end
 
   def set_agent
     # Blank assignee_id is a legitimate intent to unassign (remove the agent).

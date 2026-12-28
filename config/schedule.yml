@@ -118,3 +118,9 @@ bot_runtime_replay_pending_deliveries_job:
   cron: '* * * * *'
   class: 'BotRuntime::ReplayPendingDeliveriesJob'
   queue: scheduled_jobs
+
+# Opt-in by exact CRM bot and Processor agent. Never dispatches a runtime turn.
+bot_runtime_reconcile_history_job:
+  cron: '* * * * *'
+  class: 'BotRuntime::ReconcileHistoryJob'
+  queue: scheduled_jobs

@@ -33,7 +33,8 @@ module ConversationSerializer
     labels_by_title: nil,
     labels_by_id: nil,
     last_incoming_message_at: nil,
-    last_incoming_message_loaded: false
+    last_incoming_message_loaded: false,
+    stage_movement_times: nil
   )
     result = conversation.as_json(
       only: [:id, :inbox_id, :status, :assignee_id, :team_id,
@@ -191,7 +192,9 @@ module ConversationSerializer
 
           # Add days_in_current_stage if pipeline_item exists for this stage
           if stage_item
-            stage_result[:days_in_current_stage] = stage_item.days_in_current_stage
+            stage_result[:days_in_current_stage] = PipelineItemSerializer.serialized_days_in_current_stage(
+              stage_item, stage_movement_times
+            )
           end
 
           stage_result
@@ -256,16 +259,20 @@ module ConversationSerializer
 
     # Bulk-load only timestamps instead of querying each conversation's
     # messages association while serializing list responses.
-    last_incoming_message_times = Message.incoming
-                                         .reorder(nil)
-                                         .where(conversation_id: conversation_list.map(&:id))
-                                         .group(:conversation_id)
-                                         .maximum(:created_at)
+    last_incoming_message_times = Conversations::SerializationData.last_incoming_message_times_for(conversation_list.map(&:id))
+
+    # Only list rows with preloaded items expose pipeline chips. Load timestamps,
+    # not the full movement history, without triggering lazy association reads.
+    items = conversation_list.flat_map do |conversation|
+      conversation.association(:pipeline_items).loaded? ? conversation.pipeline_items.to_a : []
+    end
+    movement_times = PipelineItemSerializer.latest_stage_movement_times_for(items)
 
     conversation_list.map do |conversation|
       serialize(
         conversation,
         **options,
+        stage_movement_times: movement_times,
         last_incoming_message_at: last_incoming_message_times[conversation.id],
         last_incoming_message_loaded: true
       )

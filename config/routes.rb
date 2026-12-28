@@ -4,6 +4,7 @@ Rails.application.routes.draw do
   post '/internal/knowledge_runtime/identity', to: 'knowledge_runtime_grants#identity'
   post '/internal/knowledge_runtime/history', to: 'knowledge_runtime_history#create'
   post '/internal/knowledge_runtime/retrieve', to: 'knowledge_runtime_retrieval#create'
+  post '/internal/knowledge_runtime/replay-check', to: 'knowledge_runtime_replay_checks#create'
   get '/health/live', to: 'health#live'
   get '/health/ready', to: 'health#ready'
   get '/metrics', to: 'health#metrics'
@@ -136,6 +137,7 @@ Rails.application.routes.draw do
             post :retry
           end
         end
+        post 'assignments/claim', to: 'conversations/assignments#claim'
         resources :assignments, only: [:create], controller: 'conversations/assignments'
         resources :labels, only: [:create, :index], controller: 'conversations/labels'
         resource :participants, only: [:show, :create, :update, :destroy], controller: 'conversations/participants'
@@ -177,6 +179,10 @@ Rails.application.routes.draw do
         member do
           post :archive
           post :test_retrieval
+          post :ingest_source
+          get :sources
+          get :etl_settings
+          patch :etl_settings, action: :update_etl_settings
         end
       end
 
@@ -240,6 +246,7 @@ Rails.application.routes.draw do
       resources :agents, only: [:index, :create, :update, :destroy], controller: 'agents' do
         post :bulk_create, on: :collection
         resource :knowledge_bases, only: [:show, :update], controller: 'knowledge_agent_bindings'
+        post 'knowledge_bases/test_retrieval', to: 'knowledge_agent_bindings#test_retrieval'
       end
 
       resources :agent_bots, only: [:index, :create, :show, :update, :destroy], controller: 'agent_bots' do

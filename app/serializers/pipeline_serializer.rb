@@ -22,7 +22,11 @@ module PipelineSerializer
   def serialize(pipeline, include_stages: false, include_items: false,
                 include_tasks_info: false, include_services_info: false,
                 include_labels: false, labels_by_title: nil, labels_by_id: nil,
-                task_counts_by_item: nil)
+                task_counts_by_item: nil, summarize_all_items: false)
+    # Only index preloads the complete item list. Contact/conversation endpoints
+    # replace the association target with a subset but still need the full count.
+    items = pipeline.pipeline_items.to_a if summarize_all_items
+    item_count = items ? items.size : pipeline.item_count
     result = {
       id: pipeline.id,
       name: pipeline.name,
@@ -36,8 +40,8 @@ module PipelineSerializer
       is_active: pipeline.is_active,
       is_default: pipeline.is_default,
       custom_fields: pipeline.custom_fields || {},
-      item_count: pipeline.item_count,
-      conversations_count: pipeline.item_count, # Alias for frontend compatibility
+      item_count: item_count,
+      conversations_count: item_count, # Alias for frontend compatibility
       created_at: pipeline.created_at&.iso8601,
       updated_at: pipeline.updated_at&.iso8601
     }
@@ -45,7 +49,7 @@ module PipelineSerializer
     # Include stages if loaded
     if include_stages && pipeline.association(:pipeline_stages).loaded?
       # Order stages by position
-      ordered_stages = pipeline.pipeline_stages.order(:position)
+      ordered_stages = summarize_all_items ? pipeline.pipeline_stages : pipeline.pipeline_stages.order(:position)
       
       # If items are also included, attach them directly to each stage
       if include_items && pipeline.association(:pipeline_items).loaded?
@@ -101,9 +105,11 @@ module PipelineSerializer
           stage_data
         end
       else
-        # Just serialize stages without items
+        items_by_stage = items&.group_by(&:pipeline_stage_id)
         result[:stages] = ordered_stages.map do |stage|
-          PipelineStageSerializer.serialize(stage, include_item_count: true)
+          PipelineStageSerializer.serialize(
+            stage, include_item_count: true, stage_items: items_by_stage&.fetch(stage.id, [])
+          )
         end
       end
     end

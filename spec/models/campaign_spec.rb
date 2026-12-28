@@ -1,8 +1,12 @@
 # frozen_string_literal: true
 
 require 'rails_helper'
+require_relative '../support/campaigns_table'
 
 RSpec.describe Campaign, type: :model do
+  before { CampaignsTable.create! }
+  after { CampaignsTable.drop! }
+
   let(:attrs) do
     {
       title: 'Black Friday',

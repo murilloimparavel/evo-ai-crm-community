@@ -13,7 +13,7 @@ end
 return unless defined?(Rails)
 
 RSpec.describe Templates::CategoryImporters::AgentsImporter do
-  let(:user) { User.create!(name: 'Admin', email: "admin-#{SecureRandom.hex(4)}@example.com", password: 'Password!1') }
+  let(:user) { User.create!(name: 'Admin', email: "admin-#{SecureRandom.hex(4)}@example.com") }
   let(:id_remapper) { Templates::IdRemapper.new }
   let(:conflict_resolver) { Templates::ConflictResolver.new('Test') }
 

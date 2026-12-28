@@ -131,7 +131,27 @@ RSpec.describe 'EvoAuth integration through API auth filter', type: :request do
     expect(parsed.dig('error', 'code')).to eq(ApiErrorCodes::SERVICE_UNAVAILABLE)
   end
 
+  it 'revalidates a bearer after logout even with a shared cache' do
+    allow(Rails).to receive(:cache).and_return(ActiveSupport::Cache::MemoryStore.new)
+    actor = { id: user.id, email: user.email, role: { key: 'super_admin' } }
+    json = { 'Content-Type' => 'application/json' }
+    revoked = { success: false, error: { code: 'INVALID_TOKEN', message: 'Revoked' } }
+    stub_request(:post, validate_url)
+      .with(headers: headers)
+      .to_return(status: 200, headers: json, body: { success: true, data: { user: actor } }.to_json)
+      .then.to_return(status: 401, headers: json, body: revoked.to_json)
+
+    get '/api/v1/profile', headers: headers, as: :json
+    expect(response).to have_http_status(:ok)
+    get '/api/v1/profile', headers: headers, as: :json
+    expect(response).to have_http_status(:unauthorized)
+  end
+
   it 'accepts valid auth-service payload and reaches authenticated profile action' do
+    stub_request(:post, "#{base_url}/api/v1/users/#{user.id}/check_permission")
+      .with(body: { permission_key: 'conversations.read_all' }.to_json)
+      .to_return(status: 200, body: { data: { has_permission: false } }.to_json,
+                 headers: { 'Content-Type' => 'application/json' })
     stub_request(:post, validate_url)
       .with(headers: { 'Authorization' => "Bearer #{token}" })
       .to_return(

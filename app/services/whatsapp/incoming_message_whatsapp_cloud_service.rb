@@ -5,7 +5,12 @@ class Whatsapp::IncomingMessageWhatsappCloudService < Whatsapp::IncomingMessageB
   private
 
   def processed_params
-    @processed_params ||= params[:entry].try(:first).try(:[], 'changes').try(:first).try(:[], 'value')
+    @processed_params ||= begin
+      entry = payload_value(params, :entry)&.first
+      change = payload_value(entry, :changes)&.first
+      value = payload_value(change, :value)
+      value.is_a?(Hash) ? value.with_indifferent_access : value
+    end
   end
 
   def download_attachment_file(attachment_payload)

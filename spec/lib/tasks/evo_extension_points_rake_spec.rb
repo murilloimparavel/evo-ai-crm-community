@@ -13,13 +13,14 @@ RSpec.describe 'evo_extension_points:check_contract rake task', type: :task do
   before { task.reenable }
 
   def stub_extension_points_md(markdown)
-    md_path = instance_double(Pathname, exist?: true, read: markdown, to_s: 'EXTENSION_POINTS.md')
+    versioned_markdown = "**Contract version:** `#{EvoExtensionPoints::EXTENSION_POINTS_VERSION}`\n#{markdown}"
+    md_path = instance_double(Pathname, exist?: true, read: versioned_markdown, to_s: 'EXTENSION_POINTS.md')
     allow(Rails.root).to receive(:join).with('EXTENSION_POINTS.md').and_return(md_path)
   end
 
   context 'when documented and implemented points match' do
     it 'exits cleanly (no SystemExit)' do
-      expect { task.invoke }.to output(/OK — 6 extension point\(s\) documented and implemented/).to_stdout
+      expect { task.invoke }.to output(/OK — contract 2\.1\.0, 6 extension point\(s\) documented and implemented/).to_stdout
     end
   end
 

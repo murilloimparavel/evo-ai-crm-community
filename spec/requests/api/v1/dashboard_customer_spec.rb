@@ -20,8 +20,4 @@ RSpec.describe 'GET /api/v1/dashboard/customer', type: :routing do
       format: 'json'
     )
   end
-
-  it 'documents expected authenticated contract for envelope and filters' do
-    skip 'Requires authenticated account request helper and fixture data in this repository setup'
-  end
 end

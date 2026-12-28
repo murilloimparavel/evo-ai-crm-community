@@ -13,7 +13,7 @@ end
 return unless defined?(Rails)
 
 RSpec.describe Api::V1::Conversations::MessagesController, type: :controller do
-  let(:conversation) { instance_double(Conversation) }
+  let(:conversation) { instance_double(Conversation, custom_attributes: {}) }
   let(:message_record) { instance_double(Message, id: 7, status: current_status, reload: nil) }
   let(:current_status) { 'read' }
 

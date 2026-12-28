@@ -22,4 +22,23 @@ RSpec.describe BotRuntime::Client do
     expect(breaker.state).to eq(:closed)
     expect(subject.send_event({})).to eq(success)
   end
+
+  it 'exposes only whitelisted reconciliation reasons and uses unknown_blocked by default' do
+    blocked = instance_double(Net::HTTPConflict, code: '409', body: '{"code":"ERR_TURN_BLOCKED","reason":"legacy_pending"}')
+    http = instance_double(Net::HTTP)
+    allow(Net::HTTP).to receive(:new).and_return(http)
+    allow(http).to receive(:use_ssl=)
+    allow(http).to receive(:open_timeout=)
+    allow(http).to receive(:read_timeout=)
+    allow(http).to receive(:request).and_return(blocked)
+    allow(BotRuntime::Config).to receive_messages(url: 'http://localhost:12345', timeout: 1, secret: 'test-secret')
+    expect { subject.send_event({}) }.to raise_error(BotRuntime::Client::TurnBlockedError) { |error|
+      expect(error.reason).to eq('legacy_pending')
+    }
+
+    allow(http).to receive(:request).and_return(instance_double(Net::HTTPConflict, code: '409', body: '{"code":"ERR_TURN_BLOCKED","reason":"contact-name"}'))
+    expect { subject.send_event({}) }.to raise_error(BotRuntime::Client::TurnBlockedError) { |error|
+      expect(error.reason).to eq('unknown_blocked')
+    }
+  end
 end

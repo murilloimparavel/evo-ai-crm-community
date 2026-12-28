@@ -1,6 +1,12 @@
 # frozen_string_literal: true
 
 class Webhooks::BotRuntimeController < ActionController::API
+  # Rails store may encode the attributes as a JSON string instead of an object.
+  DELIVERY_LOOKUP = <<~SQL.squish.freeze
+    CASE WHEN (content_attributes #>> '{}') IS JSON OBJECT
+         THEN (content_attributes #>> '{}')::json ->> 'runtime_delivery_id' END = ?
+  SQL
+
   class StaleHandoff < StandardError; end
   before_action :validate_secret
 
@@ -28,14 +34,18 @@ class Webhooks::BotRuntimeController < ActionController::API
   # provenance before looking up a previously delivered runtime response.
   def create_runtime_reply(bot, conversation, content, **options)
     delivery_id = params[:runtime_delivery_id].to_s
+    # A terminal reply bypasses the regular ownership gate only when its
+    # origin can be validated under the conversation lock.
+    raise StaleHandoff if options[:force] && (delivery_id.blank? || params[:source_message_ids].blank?)
+    raise StaleHandoff if delivery_id.blank? && params.key?(:source_message_ids)
     return AgentBots::MessageCreator.new(bot).create_bot_reply(content, conversation, **options) if delivery_id.blank?
     raise ActionController::BadRequest, 'Invalid runtime delivery ID' if delivery_id.bytesize > 200
 
     conversation.with_lock do
       existing = conversation.messages.where(sender: bot)
-                             .where("content_attributes ->> 'runtime_delivery_id' = ?", delivery_id).first
+                             .where(DELIVERY_LOOKUP, delivery_id).first
       next existing if existing
-      raise StaleHandoff if stale_force_reply?(options, bot, conversation)
+      raise StaleHandoff if stale_runtime_reply?(options, bot, conversation)
 
       attributes = (options[:content_attributes] || {}).merge(runtime_delivery_id: delivery_id)
       AgentBots::MessageCreator.new(bot).create_bot_reply(content, conversation, **options, content_attributes: attributes)
@@ -56,11 +66,36 @@ class Webhooks::BotRuntimeController < ActionController::API
                                                        content_type: content_type,
                                                        content_attributes: select_attributes(content_type), media: media)
     end
-    return create_reply.call if params[:knowledge_provenance].blank?
+    if params[:knowledge_provenance].blank?
+      raise KnowledgeRuntime::ResponseProvenance::Denied if provenance_required?(bot)
+
+      return create_reply.call
+    end
 
     validate_provenance_postback!(media, content_type)
     KnowledgeRuntime::ResponseProvenance.record!(token: params[:knowledge_provenance], content: content,
                                                  conversation: conversation, bot: bot, &create_reply)
+  end
+
+  def provenance_required?(bot)
+    return false unless ENV['KNOWLEDGE_RESPONSE_PROVENANCE_REQUIRED'] == 'true'
+
+    roots = ENV.fetch('KNOWLEDGE_RESPONSE_PROVENANCE_REQUIRED_ROOT_IDS', nil)
+    return true if roots.nil?
+
+    ids = required_provenance_roots(roots)
+    root = AgentBots::SessionSyncAgentResolver.new(bot).call
+    raise KnowledgeRuntime::ResponseProvenance::Denied unless root.is_a?(String) && root.match?(KnowledgeRuntime::BindingSet::UUID)
+
+    ids.include?(root.downcase)
+  end
+
+  def required_provenance_roots(roots)
+    ids = roots.split(',', -1).map { |id| id.strip.downcase }
+    raise KnowledgeRuntime::ResponseProvenance::Denied if ids.empty? || ids.length > 100 || ids.uniq.length != ids.length
+    raise KnowledgeRuntime::ResponseProvenance::Denied if ids.any? { |id| !id.match?(KnowledgeRuntime::BindingSet::UUID) }
+
+    ids
   end
 
   def validate_provenance_postback!(media, content_type)
@@ -90,8 +125,15 @@ class Webhooks::BotRuntimeController < ActionController::API
     params[:source_agent_bot_id].to_s != agent_bot.id.to_s
   end
 
-  def stale_force_reply?(options, bot, conversation)
-    options[:force] && (stale_source_agent?(bot) || stale_handoff?(conversation))
+  def stale_runtime_reply?(options, bot, conversation)
+    return false unless params.key?(:source_message_ids)
+    return true if stale_source_agent?(bot) || stale_handoff?(conversation)
+
+    binding = conversation.inbox.agent_bot_inbox
+    return true unless binding&.active? && binding.agent_bot_id == bot.id
+    return false if options[:force] # validated terminal handoff
+
+    binding.processing_block_reason(conversation).present?
   end
 
   def stale_handoff?(conversation)

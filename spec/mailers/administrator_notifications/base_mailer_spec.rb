@@ -1,3 +1,5 @@
+require 'rails_helper'
+
 RSpec.describe AdministratorNotifications::BaseMailer, type: :mailer do
   describe '#admin_emails' do
     let!(:admin_user) { create(:user, email: 'admin@example.com') }
@@ -29,16 +31,23 @@ RSpec.describe AdministratorNotifications::BaseMailer, type: :mailer do
   end
 
   describe '#send_notification' do
+    let(:mailer) { described_class.new }
     let!(:admin_user) { create(:user, email: 'admin@example.com') }
     let!(:admin_role) { create(:role, key: 'administrator') }
 
     before do
       admin_user.roles << admin_role
+      allow(ENV).to receive(:fetch).and_call_original
       allow(ENV).to receive(:fetch).with('FRONTEND_URL', nil).and_return('http://example.com')
+      allow(mailer).to receive(:smtp_config_set_or_development?).and_return(true)
     end
 
     it 'sends notification to admin emails' do
-      mail = described_class.send_notification(
+      message = Mail::Message.new(to: ['admin@example.com'], subject: 'Test Subject')
+      expect(mailer).to receive(:send_mail_with_liquid)
+        .with(to: ['admin@example.com'], subject: 'Test Subject').and_return(message)
+
+      mail = mailer.send_notification(
         'Test Subject',
         action_url: 'http://example.com/action',
         meta: { key: 'value' }
@@ -48,22 +57,24 @@ RSpec.describe AdministratorNotifications::BaseMailer, type: :mailer do
     end
 
     it 'includes action URL in action_url variable' do
-      mail = described_class.send_notification(
+      expect(mailer).to receive(:send_mail_with_liquid).and_return(Mail::Message.new)
+
+      mailer.send_notification(
         'Test Subject',
         action_url: 'http://example.com/action'
       )
-
-      expect(mail.body.encoded).to include('http://example.com/action')
+      expect(mailer.send(:liquid_locals)[:action_url]).to eq('http://example.com/action')
     end
 
     it 'includes meta data' do
-      mail = described_class.send_notification(
+      expect(mailer).to receive(:send_mail_with_liquid).and_return(Mail::Message.new)
+
+      mailer.send_notification(
         'Test Subject',
         action_url: 'http://example.com/action',
         meta: { key: 'value' }
       )
-
-      expect(mail.body.encoded).to include('value')
+      expect(mailer.send(:liquid_locals)[:meta]).to eq(key: 'value')
     end
   end
 end

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[7.1].define(version: 2026_11_18_162000) do
+ActiveRecord::Schema[7.1].define(version: 2026_12_10_160000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_stat_statements"
   enable_extension "pg_trgm"
@@ -922,8 +922,11 @@ ActiveRecord::Schema[7.1].define(version: 2026_11_18_162000) do
     t.uuid "updated_by_id"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.string "knowledge_graph_provider", limit: 24
+    t.string "knowledge_graph_model", limit: 200
     t.index "account_scope, lower(btrim((name)::text))", name: "idx_knowledge_bases_scope_name", unique: true
     t.index ["account_scope"], name: "idx_knowledge_default_per_scope", unique: true, where: "legacy_default"
+    t.check_constraint "knowledge_graph_provider IS NULL AND knowledge_graph_model IS NULL OR knowledge_graph_provider IS NOT NULL AND (knowledge_graph_provider::text = ANY (ARRAY['openai'::character varying::text, 'openrouter'::character varying::text])) AND knowledge_graph_model IS NOT NULL AND btrim(knowledge_graph_model::text) <> ''::text", name: "knowledge_bases_graph_provider_model_pair_valid"
   end
 
   create_table "knowledge_entries", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
@@ -940,11 +943,41 @@ ActiveRecord::Schema[7.1].define(version: 2026_11_18_162000) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.uuid "knowledge_base_id"
+    t.string "ingestion_type", limit: 20
+    t.string "ingestion_name", limit: 180
+    t.string "ingestion_digest", limit: 64
+    t.string "graph_index_digest", limit: 64
+    t.string "graph_indexing_digest", limit: 64
+    t.datetime "graph_indexing_started_at"
+    t.string "graph_index_status", limit: 16, default: "pending", null: false
+    t.string "graph_index_error", limit: 512
     t.index "to_tsvector('portuguese'::regconfig, (((COALESCE(title, ''::character varying))::text || ' '::text) || COALESCE(body, ''::text)))", name: "index_knowledge_entries_on_portuguese_text", using: :gin
+    t.index ["account_scope", "knowledge_base_id", "ingestion_type", "ingestion_digest"], name: "index_knowledge_entries_on_ingestion_identity", unique: true, where: "(ingestion_type IS NOT NULL)"
     t.index ["account_scope"], name: "index_knowledge_entries_on_account_scope"
+    t.index ["graph_index_status", "graph_indexing_started_at"], name: "idx_knowledge_entries_graph_index_claim"
     t.index ["knowledge_base_id"], name: "index_knowledge_entries_on_knowledge_base_id"
     t.index ["status"], name: "index_knowledge_entries_on_status"
     t.index ["tags"], name: "index_knowledge_entries_on_tags", using: :gin
+    t.check_constraint "(graph_index_digest IS NULL OR graph_index_digest::text ~ '^[0-9a-f]{64}$'::text) AND (graph_indexing_digest IS NULL OR graph_indexing_digest::text ~ '^[0-9a-f]{64}$'::text)", name: "knowledge_entries_graph_index_digests_valid"
+    t.check_constraint "graph_index_status::text = ANY (ARRAY['pending'::character varying, 'indexing'::character varying, 'indexed'::character varying, 'failed'::character varying]::text[])", name: "knowledge_entries_graph_index_status_valid"
+    t.check_constraint "ingestion_type IS NULL AND ingestion_name IS NULL AND ingestion_digest IS NULL OR ingestion_type IS NOT NULL AND (ingestion_type::text = ANY (ARRAY['docx'::character varying::text, 'pdf'::character varying::text])) AND ingestion_name IS NOT NULL AND btrim(ingestion_name::text) <> ''::text AND ingestion_digest IS NOT NULL AND ingestion_digest::text ~ '^[0-9a-f]{64}$'::text AND knowledge_base_id IS NOT NULL", name: "knowledge_entries_ingestion_metadata_complete"
+  end
+
+  create_table "knowledge_graph_facts", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "knowledge_entry_id", null: false
+    t.string "source_digest", limit: 64, null: false
+    t.string "subject", limit: 180, null: false
+    t.string "predicate", limit: 120, null: false
+    t.string "object", limit: 180, null: false
+    t.text "evidence", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index "lower((object)::text)", name: "idx_knowledge_graph_facts_lower_object"
+    t.index "lower((subject)::text)", name: "idx_knowledge_graph_facts_lower_subject"
+    t.index ["knowledge_entry_id", "source_digest", "subject", "predicate", "object"], name: "idx_knowledge_graph_facts_unique_tuple", unique: true
+    t.index ["knowledge_entry_id", "source_digest"], name: "idx_knowledge_graph_facts_entry_digest"
+    t.index ["knowledge_entry_id"], name: "index_knowledge_graph_facts_on_knowledge_entry_id"
+    t.check_constraint "source_digest::text ~ '^[0-9a-f]{64}$'::text", name: "knowledge_graph_facts_source_digest_valid"
   end
 
   create_table "knowledge_response_provenances", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
@@ -1844,6 +1877,7 @@ ActiveRecord::Schema[7.1].define(version: 2026_11_18_162000) do
   add_foreign_key "followup_templates", "users", column: "approved_by_id", on_delete: :nullify
   add_foreign_key "knowledge_agent_bindings", "knowledge_bases", column: "knowledge_base_id"
   add_foreign_key "knowledge_entries", "knowledge_bases", column: "knowledge_base_id"
+  add_foreign_key "knowledge_graph_facts", "knowledge_entries", on_delete: :cascade
   add_foreign_key "knowledge_response_provenances", "messages", on_delete: :nullify
   add_foreign_key "macro_executions", "conversations"
   add_foreign_key "macro_executions", "macros"

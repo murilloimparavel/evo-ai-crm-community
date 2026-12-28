@@ -8,6 +8,7 @@ RSpec.describe 'SendGrid channel via /api/v1/inboxes', type: :request do
   let(:headers) { { 'X-Service-Token' => service_token } }
   let(:scopes_url) { 'https://api.sendgrid.com/v3/scopes' }
   let(:webhook_url) { 'https://api.sendgrid.com/v3/user/webhooks/event/settings' }
+  let(:callback_url) { 'https://app.example.test/webhooks/sendgrid' }
   let(:valid_payload) do
     {
       name: 'SendGrid Inbox',
@@ -23,12 +24,14 @@ RSpec.describe 'SendGrid channel via /api/v1/inboxes', type: :request do
 
   before do
     ENV['EVOAI_CRM_API_TOKEN'] = service_token
+    ENV['SENDGRID_WEBHOOK_URL'] = callback_url
     stub_request(:get, scopes_url).to_return(status: 200, body: '{}')
     stub_request(:patch, webhook_url).to_return(status: 200, body: '{}')
   end
 
   after do
     ENV.delete('EVOAI_CRM_API_TOKEN')
+    ENV.delete('SENDGRID_WEBHOOK_URL')
     Current.reset
   end
 
@@ -116,13 +119,44 @@ RSpec.describe 'SendGrid channel via /api/v1/inboxes', type: :request do
   end
 
   describe 'GET /api/v1/inboxes' do
-    it 'lists the SendGrid inbox alongside other email channels' do
-      sendgrid = Channel::Sendgrid.create!(api_key: 'SG.key', from_email: 'sg@example.com')
-      Inbox.create!(channel: sendgrid, name: 'SG Inbox')
-      email = Channel::Email.create!(email: "e-#{SecureRandom.hex(4)}@example.com", forward_to_email: 'fwd@example.com')
-      Inbox.create!(channel: email, name: 'Email Inbox')
+    around do |example|
+      previous_auth_url = ENV.fetch('EVO_AUTH_SERVICE_URL', nil)
+      example.run
+    ensure
+      previous_auth_url.nil? ? ENV.delete('EVO_AUTH_SERVICE_URL') : ENV['EVO_AUTH_SERVICE_URL'] = previous_auth_url
+    end
 
-      get '/api/v1/inboxes', headers: headers, as: :json
+    def authenticate_inbox_reader
+      user = User.create!(name: 'Inbox Reader', email: "inbox-reader-#{SecureRandom.hex(4)}@example.com")
+      token = "sendgrid-reader-#{SecureRandom.hex(4)}"
+      ENV['EVO_AUTH_SERVICE_URL'] = 'http://auth.test'
+      stub_request(:post, 'http://auth.test/api/v1/auth/validate')
+        .with(headers: { 'Authorization' => "Bearer #{token}" })
+        .to_return(
+          status: 200,
+          body: { success: true, data: { user: { id: user.id, email: user.email, role: { key: 'admin' } } } }.to_json,
+          headers: { 'Content-Type' => 'application/json' }
+        )
+      stub_request(:post, "http://auth.test/api/v1/users/#{user.id}/check_permission")
+        .with(body: { permission_key: 'inboxes.read' }.to_json)
+        .to_return(
+          status: 200,
+          body: { data: { has_permission: true } }.to_json,
+          headers: { 'Content-Type' => 'application/json' }
+        )
+      [user, token]
+    end
+
+    it 'lists the SendGrid inbox alongside other email channels' do
+      user, token = authenticate_inbox_reader
+      sendgrid = Channel::Sendgrid.create!(api_key: 'SG.key', from_email: 'sg@example.com')
+      sendgrid_inbox = Inbox.create!(channel: sendgrid, name: 'SG Inbox')
+      InboxMember.create!(inbox: sendgrid_inbox, user: user)
+      email = Channel::Email.create!(email: "e-#{SecureRandom.hex(4)}@example.com", forward_to_email: 'fwd@example.com')
+      email_inbox = Inbox.create!(channel: email, name: 'Email Inbox')
+      InboxMember.create!(inbox: email_inbox, user: user)
+
+      get '/api/v1/inboxes', headers: { 'Authorization' => "Bearer #{token}" }, as: :json
 
       expect(response).to have_http_status(:ok)
       channel_types = response.parsed_body['data'].map { |inbox| inbox['channel_type'] }

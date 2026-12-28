@@ -8,7 +8,7 @@
 #   PipelineStageSerializer.serialize(@pipeline_stage)
 #
 module PipelineStageSerializer
-  extend self # rubocop:disable Style/ModuleFunction -- Preserve the existing module and instance serializer API.
+  extend self
 
   # Serialize single PipelineStage
   #
@@ -18,7 +18,7 @@ module PipelineStageSerializer
   # @return [Hash] Serialized pipeline stage ready for Oj
   #
   # Serialize the existing optional stage fields with the unchanged public payload.
-  def serialize(pipeline_stage, include_item_count: false) # rubocop:disable Metrics/CyclomaticComplexity
+  def serialize(pipeline_stage, include_item_count: false, stage_items: nil)
     result = {
       id: pipeline_stage.id,
       name: pipeline_stage.name,
@@ -33,16 +33,17 @@ module PipelineStageSerializer
       updated_at: pipeline_stage.updated_at&.iso8601
     }
 
-    if include_item_count
-      result[:item_count] = pipeline_stage.item_count
-      # Per-stage services total (same services_total_value the pipeline/board sum on).
-      # Lets the list surface value-per-stage (e.g. the "Ganhos"/completed-stage value)
-      # without loading every item into the list payload.
-      result[:total_value] = pipeline_stage.pipeline_items.sum(&:services_total_value)
-    end
-
+    result.merge!(item_summary(pipeline_stage, stage_items)) if include_item_count
     result
   end
+
+  # Keep all items in the totals, including completed ones not shown on the board.
+  def item_summary(stage, preloaded)
+    return { item_count: preloaded.size, total_value: preloaded.sum(&:services_total_value) } if preloaded
+
+    { item_count: stage.item_count, total_value: stage.pipeline_items.sum(&:services_total_value) }
+  end
+  private :item_summary
 
   # Serialize collection of PipelineStages
   #

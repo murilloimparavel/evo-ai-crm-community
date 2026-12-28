@@ -114,7 +114,7 @@ module AgentBots
       response = make_request(method, endpoint, body, headers: headers)
       log_sync_response(response, action, session_id)
     rescue StandardError => e
-      Rails.logger.error "[SessionSync] ❌ Error #{action}: #{e.message}"
+      Rails.logger.error "[SessionSync] ❌ Error #{action}: #{e.class.name}"
       Rails.logger.error e.backtrace.first(10).join("\n")
       false
     end
@@ -122,7 +122,7 @@ module AgentBots
     def log_sync_response(response, action, session_id)
       return log_sync_success(action, session_id) if successful_response?(response, action)
 
-      Rails.logger.error "[SessionSync] ❌ Failed to #{action}: #{response&.code} #{response&.body}"
+      Rails.logger.error "[SessionSync] ❌ Failed to #{action}: #{response&.code}"
       false
     end
 
@@ -164,7 +164,37 @@ module AgentBots
         content = content.gsub(/<[^>]*>/, '')
       end
 
-      content || ''
+      attachments = message.attachments.to_a
+      parts = [content, attachment_summary(attachments)]
+      attachments.each do |attachment|
+        next unless attachment.file_type == 'audio'
+
+        transcript = attachment.meta&.dig('transcribed_text')
+        next unless transcript.is_a?(String) && transcript.present? && transcript.strip != content.to_s.strip
+
+        parts << "[Transcrição automática do áudio] #{transcript.strip}"
+      end
+      parts.compact_blank.join("\n")
+    end
+
+    def attachment_summary(attachments)
+      return '' if attachments.blank?
+
+      counts = attachments.each_with_object(Hash.new(0)) do |attachment, result|
+        type = attachment.file_type.to_s
+        result[%w[image audio video file].include?(type) ? type : 'other'] += 1
+      end
+      labels = { 'image' => %w[imagem imagens], 'audio' => %w[áudio áudios],
+                 'video' => %w[vídeo vídeos], 'file' => %w[arquivo arquivos], 'other' => %w[anexo anexos] }
+      details = labels.filter_map do |type, label|
+        count = counts[type]
+        next if count.zero?
+
+        "#{count} #{label[count == 1 ? 0 : 1]}"
+      end
+      return '' if details.empty?
+
+      "[Mídia anexada: #{details.join(', ')}]"
     end
 
     def make_request(method, endpoint, body = nil, headers: nil)

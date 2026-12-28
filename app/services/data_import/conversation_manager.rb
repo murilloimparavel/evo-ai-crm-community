@@ -121,12 +121,10 @@ class DataImport::ConversationManager
     contact_inbox = ensure_contact_inbox(contact, inbox, params[:conversation_external_id])
     conversation = ensure_conversation(contact_inbox, params[:conversation_external_id])
 
+    create_message(conversation, params, direction, sent_at) unless message_exists?(conversation, params[:message_external_id])
+
     current_max = @conversation_last_activity[conversation.id]
     @conversation_last_activity[conversation.id] = sent_at if current_max.nil? || sent_at > current_max
-
-    return if message_exists?(conversation, params[:message_external_id])
-
-    create_message(conversation, params, direction, sent_at)
   end
 
   # Tolerant parser for `sent_at`. Supports ISO8601 (with/without offset),
@@ -175,8 +173,11 @@ class DataImport::ConversationManager
   end
 
   def ensure_imported_history_inbox
-    @imported_history_inbox ||= Inbox.find_by(display_name: IMPORTED_HISTORY_INBOX_NAME, channel_type: 'Channel::Api') ||
-                                Inbox.create!(name: IMPORTED_HISTORY_INBOX_NAME, channel: Channel::Api.create!)
+    # A rejected first row may have rolled back the inbox creation.
+    return @imported_history_inbox if @imported_history_inbox&.persisted?
+
+    @imported_history_inbox = Inbox.find_by(display_name: IMPORTED_HISTORY_INBOX_NAME, channel_type: 'Channel::Api') ||
+                              Inbox.create!(name: IMPORTED_HISTORY_INBOX_NAME, channel: Channel::Api.create!)
   end
 
   def ensure_contact_inbox(contact, inbox, source_id)

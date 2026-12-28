@@ -28,7 +28,7 @@ RSpec.describe 'Bot Runtime postback handoff marker', type: :request do
       allow(conversation).to receive(:messages).and_return(messages)
       allow(messages).to receive(:where).with(sender: agent_bot).and_return(scoped_messages)
       allow(scoped_messages).to receive(:where)
-        .with("content_attributes ->> 'runtime_delivery_id' = ?", 'batch:part:0').and_return(scoped_messages)
+        .with(Webhooks::BotRuntimeController::DELIVERY_LOOKUP, 'batch:part:0').and_return(scoped_messages)
       allow(scoped_messages).to receive(:first).and_return(existing_reply)
     end
 
@@ -84,13 +84,14 @@ RSpec.describe 'Bot Runtime postback handoff marker', type: :request do
     end
   end
 
-  it 'permite force somente quando o runtime envia boolean true' do
-    post '/webhooks/bot_runtime/postback/3686', params: { content: 'resposta final', force: true }, as: :json
-
-    expect(response).to have_http_status(:ok)
-    expect(creator).to have_received(:create_bot_reply).with(
-      'resposta final', conversation, hash_including(force: true, content_type: 'text', media: [])
-    )
+  it 'refuses force without verifiable source messages even with a delivery identifier' do
+    [nil, 'batch:1'].each do |delivery_id|
+      post '/webhooks/bot_runtime/postback/3686',
+           params: { content: 'resposta final', force: true, runtime_delivery_id: delivery_id }, as: :json
+      expect(response).to have_http_status(:conflict)
+      expect(response.parsed_body['code']).to eq('ERR_STALE_TURN')
+    end
+    expect(creator).not_to have_received(:create_bot_reply)
   end
 
   it 'mantém respostas comuns sob validação de elegibilidade' do

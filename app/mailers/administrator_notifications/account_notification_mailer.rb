@@ -33,6 +33,14 @@ class AdministratorNotifications::AccountNotificationMailer < AdministratorNotif
     send_notification(subject)
   end
 
+  def contact_export_complete_with_data(csv_data, email_to)
+    return unless smtp_config_set_or_development?
+
+    attachments['contacts.csv'] = { mime_type: 'text/csv', content: csv_data }
+    mail(to: email_to, subject: I18n.t('contacts.export.subject', default: 'Your contacts export'),
+         body: I18n.t('contacts.export.body', default: 'Your contacts export is attached.'))
+  end
+
   def contact_export_complete(file_url, email_to)
     subject = "Your contact's export file is available to download."
     send_notification(subject, to: email_to, action_url: file_url)

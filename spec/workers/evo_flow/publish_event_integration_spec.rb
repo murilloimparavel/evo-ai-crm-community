@@ -5,10 +5,11 @@ require 'webmock/rspec'
 # Client -> evo-flow wire, with nothing mocked but the HTTP boundary. Catches
 # DTO-shape and symbol/string-key regressions the over-mocked unit specs miss.
 RSpec.describe 'EvoFlow publish integration', type: :job do
-  let(:message_id) { EvoFlow::PayloadBuilder.message_id_for('contact.created', 42, 'evt-uuid') }
+  let(:contact_id) { SecureRandom.uuid }
+  let(:message_id) { EvoFlow::PayloadBuilder.message_id_for('contact.created', contact_id, 'evt-uuid') }
   let(:payload) do
     EvoFlow::PayloadBuilder.build_track(
-      event_name: 'contact.created', contact_id: 42, properties: { plan: 'pro' },
+      event_name: 'contact.created', contact_id: contact_id, properties: { id: contact_id, source: 'crm' },
       occurred_at: Time.zone.parse('2026-05-19T12:00:00Z'), message_id: message_id
     )
   end
@@ -24,8 +25,8 @@ RSpec.describe 'EvoFlow publish integration', type: :job do
 
   def real_track_dto?(request)
     body = JSON.parse(request.body)
-    body['messageId'] == message_id && body['contactId'] == '42' &&
-      body['event'] == 'contact.created' && body['properties'] == { 'plan' => 'pro' } &&
+    body['messageId'] == message_id && body['contactId'] == contact_id &&
+      body['event'] == 'contact.created' && body['properties'] == { 'id' => contact_id, 'source' => 'crm' } &&
       body['timestamp'] == '2026-05-19T12:00:00Z' &&
       !body.key?('accountId') && !body.key?('eventType')
   end

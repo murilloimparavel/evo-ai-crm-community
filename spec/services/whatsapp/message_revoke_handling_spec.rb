@@ -14,6 +14,9 @@ RSpec.describe 'WhatsApp revoke handling (EVO-1748 / EVO-1890)' do
   before { service.instance_variable_set(:@inbox, inbox) }
 
   describe 'WhatsApp Cloud message rendering fallbacks' do
+    let(:channel) { instance_double(Channel::Whatsapp, provider: 'whatsapp_cloud') }
+    let(:service) { Whatsapp::IncomingMessageWhatsappCloudService.new(inbox: inbox, params: {}) }
+
     it 'renders reactions as identifiable events' do
       message = { type: 'reaction', reaction: { emoji: '👍', message_id: 'wamid.original' } }
 

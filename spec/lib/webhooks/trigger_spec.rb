@@ -96,7 +96,6 @@ RSpec.describe Webhooks::Trigger do
   describe 'API Inbox delivery status' do
     let(:message) { instance_double(Message, id: 'message-1') }
     let(:payload) { { event: 'message_created', id: 'message-1' } }
-    let(:response) { instance_double(RestClient::Response, body: body) }
 
     before do
       allow(Message).to receive(:find_by).with(id: 'message-1').and_return(message)
@@ -107,7 +106,8 @@ RSpec.describe Webhooks::Trigger do
 
     it 'stores a fixed reconciliation instruction for an uncertain Stays response' do
       body = { error_code: 'STAYS_DELIVERY_UNCERTAIN', accepted: false, result: 'uncertain' }.to_json
-      error = RestClient::Exceptions::GatewayTimeout.new(response)
+      response = instance_double(RestClient::Response, body: body)
+      error = RestClient::ExceptionWithResponse.new(response)
       allow(RestClient::Request).to receive(:execute).and_raise(error)
 
       described_class.execute(url, payload, :api_inbox_webhook)
@@ -121,7 +121,8 @@ RSpec.describe Webhooks::Trigger do
 
     it 'does not persist arbitrary bridge response bodies' do
       body = { error_code: 'SOMETHING_ELSE', detail: 'untrusted body' }.to_json
-      error = RestClient::Exceptions::GatewayTimeout.new(response)
+      response = instance_double(RestClient::Response, body: body)
+      error = RestClient::ExceptionWithResponse.new(response)
       allow(RestClient::Request).to receive(:execute).and_raise(error)
 
       described_class.execute(url, payload, :api_inbox_webhook)

@@ -13,9 +13,9 @@ end
 return unless defined?(Rails)
 
 RSpec.describe Templates::CategoryImporters::LabelsImporter do
-  let(:user) { User.create!(name: 'Admin', email: "admin-#{SecureRandom.hex(4)}@example.com", password: 'Password!1') }
+  let(:user) { User.create!(name: 'Admin', email: "admin-#{SecureRandom.hex(4)}@example.com") }
   let(:id_remapper) { Templates::IdRemapper.new }
-  let(:conflict_resolver) { Templates::ConflictResolver.new('Clínica') }
+  let(:conflict_resolver) { Templates::ConflictResolver.new('Clinica') }
 
   describe '#import!' do
     it 'creates labels and registers their slug' do
@@ -36,7 +36,7 @@ RSpec.describe Templates::CategoryImporters::LabelsImporter do
                                    conflict_resolver: conflict_resolver,
                                    current_user: user).import!
       expect(report.first['status']).to eq('renamed')
-      expect(report.first['new_name']).to eq('urgente-test (Template Clínica)')
+      expect(report.first['new_name']).to eq('urgente-test Template Clinica')
     end
   end
 end

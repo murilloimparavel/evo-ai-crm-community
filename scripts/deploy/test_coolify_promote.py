@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Unit tests for scripts/deploy/coolify_promote.py."""
 
+import subprocess
+import sys
 import unittest
+from pathlib import Path
 
 from scripts.deploy.coolify_promote import (
     replace_service_images,
@@ -24,6 +27,23 @@ NEW_IMAGE = "ghcr.io/murilloimparavel/evo-ai-crm-community@sha256:" + ("a" * 64)
 
 
 class CoolifyPromoteTest(unittest.TestCase):
+    def test_github_workflows_do_not_promote_to_coolify(self):
+        repository_root = Path(__file__).resolve().parents[2]
+        workflow_paths = list((repository_root / ".github/workflows").glob("*.y*ml"))
+        self.assertTrue(workflow_paths)
+        for workflow_path in workflow_paths:
+            with self.subTest(workflow=workflow_path.name):
+                workflow = workflow_path.read_text(encoding="utf-8")
+                self.assertNotIn("coolify_promote.py", workflow)
+                self.assertNotIn("COOLIFY_API_TOKEN", workflow)
+                self.assertNotIn("COOLIFY_SERVICE_UUID", workflow)
+
+    def test_direct_promotion_is_retired(self):
+        result = subprocess.run([sys.executable, str(Path(__file__).with_name("coolify_promote.py"))],
+                                capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Direct promotion retired", result.stderr)
+
     def test_rejects_mutable_tags(self):
         with self.assertRaises(ValueError):
             validate_digest_image("ghcr.io/murilloimparavel/evo-ai-crm-community:latest")

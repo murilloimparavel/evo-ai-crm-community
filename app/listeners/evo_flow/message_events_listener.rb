@@ -33,7 +33,7 @@ module EvoFlow
 
       event_data = data[:data] || data
       message = event_data[:message]
-      return log_missing_message unless message
+      return log_missing_message(__method__) unless message
       return unless evo_flow_enabled?
       return unless tracked_type?(message)
 
@@ -84,8 +84,8 @@ module EvoFlow
       message.conversation&.inbox
     end
 
-    def log_missing_message
-      Rails.logger.error('EvoFlow::MessageEventsListener: message is nil')
+    def log_missing_message(handler)
+      Rails.logger.error("EvoFlow::MessageEventsListener##{handler}: message is nil")
       nil
     end
 

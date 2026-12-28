@@ -122,9 +122,9 @@ class ConversationFinder
     # chip only appears later if some other action triggers a refetch with the
     # association eager-loaded.
     query = query.preload(
-      { inbox: :agent_bot_inbox },
-      :contact,
-      :assignee,
+      { inbox: [:agent_bot_inbox, :channel, { avatar_attachment: :blob }] },
+      { contact: { avatar_attachment: :blob } },
+      { assignee: { avatar_attachment: :blob } },
       :team,
       :contact_inbox,
       pipeline_items: [:pipeline, :pipeline_stage]

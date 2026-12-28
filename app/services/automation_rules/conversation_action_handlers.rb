@@ -33,7 +33,21 @@ module AutomationRules
     def change_status(status)
       return unless @conversation
 
-      @conversation.update!(status: status[0])
+      @conversation.with_lock do
+        target_status = status[0].to_s
+        next if protect_unowned_bot_conversation_from_automation_reopen?(target_status)
+
+        @conversation.update!(status: target_status)
+      end
+    end
+
+    def protect_unowned_bot_conversation_from_automation_reopen?(target_status)
+      return false unless target_status == 'open' && @conversation.pending?
+      return false unless @conversation.inbox.active_bot?
+      return false if @conversation.assignee_id.present? || @conversation.team_id.present?
+
+      labels = Array(@conversation.label_list).map(&:to_s)
+      labels.include?('crcn_ia_conversando') && !labels.include?('crcn_humano_atendendo')
     end
 
     def change_priority(priority)
@@ -93,7 +107,7 @@ module AutomationRules
       return if Array(labels).empty?
 
       if @conversation
-        @conversation.reload.add_labels(resolve_label_titles(labels))
+        add_conversation_labels(resolve_label_titles(labels))
       elsif @contact
         # Ensure Current.executed_by is set to prevent loop, and route through
         # the setter so `saved_change_to_label_list?` dirty-tracks the change
@@ -104,12 +118,30 @@ module AutomationRules
       end
     end
 
+    # A delayed IA rule must not take ownership back from an agent. Only the
+    # explicit return_to_bot! transition can replace an active human marker.
+    def add_conversation_labels(titles)
+      return @conversation.with_lock { @conversation.add_labels(titles) } unless @conversation.crcn_handoff_marked?(titles)
+
+      @conversation.with_lock do
+        combined = (@conversation.label_list.to_a + titles).uniq
+        if combined.include?('crcn_humano_atendendo')
+          combined = @conversation.handoff_labels('crcn_humano_atendendo', combined)
+        elsif !@conversation.pending?
+          combined.delete('crcn_ia_conversando')
+        end
+        @conversation.update!(label_list: combined) unless combined.sort == @conversation.label_list.to_a.sort
+      end
+    end
+
     def remove_label(labels)
       return if Array(labels).empty?
 
       if @conversation
         targets = resolve_label_titles(labels)
-        @conversation.update!(label_list: @conversation.label_list - targets)
+        @conversation.with_lock do
+          @conversation.update!(label_list: @conversation.label_list - targets)
+        end
       elsif @contact
         Current.executed_by = @rule
         titles = resolve_label_titles(labels)

@@ -29,13 +29,17 @@ class ConversationFinder
     return empty_result unless @current_user
 
     # Use single optimized query for counts with subquery
-    counts = calculate_counts_optimized
+    base = build_base_filter_query
+    counts = calculate_counts_optimized(base)
 
-    conversations = build_conversations_query
+    filtered = apply_list_filters(base)
+    conversations = build_conversations_query(filtered)
 
     {
       conversations: conversations,
-      count: counts
+      count: counts,
+      # Only reuse the grouped count when no list filter changed the relation.
+      pagination_total: filtered.equal?(base) && @params[:updated_within].blank? ? counts[:all_count] : nil
     }
   rescue StandardError => e
     Rails.logger.error "ConversationFinder error: #{e.message}\n#{e.backtrace.join("\n")}"
@@ -56,10 +60,7 @@ class ConversationFinder
     }
   end
 
-  def calculate_counts_optimized
-    # Single query para calcular todas as contagens
-    base_query = build_base_filter_query
-
+  def calculate_counts_optimized(base_query)
     result = base_query.group(:assignee_id).count
 
     unassigned_count = result[nil] || 0
@@ -98,9 +99,7 @@ class ConversationFinder
     query
   end
 
-  def build_conversations_query
-    query = build_base_filter_query
-
+  def apply_list_filters(query)
     # Apply assignee type filter
     query = apply_assignee_type_filter(query)
 
@@ -114,6 +113,10 @@ class ConversationFinder
     # Apply search filter if needed
     query = apply_query_filter(query) if @params[:q].present?
 
+    query
+  end
+
+  def build_conversations_query(query = apply_list_filters(build_base_filter_query))
     # Complete eager loading to avoid N+1 queries
     # Keep preload minimal for index/search/filter. Heavy associations are loaded on show.
     # `pipeline_items` is included so the conversation list sidebar can render the

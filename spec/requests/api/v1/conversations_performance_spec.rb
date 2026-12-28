@@ -52,15 +52,24 @@ RSpec.describe 'CRM navigation query budgets', type: :request do
   end
 
   it 'returns the same sidebar details without a query per contact or stage' do
-    sizes = ENV['CRM_BENCHMARK'] ? [20, 100] : [2, 10]
+    sizes = ENV['CRM_BENCHMARK'] ? [10, 20, 100] : [2, 10]
     sizes.last.times { |index| seed_conversation(index) }
+    total = sizes.last
+    if ENV['CRM_BENCHMARK']
+      # Older rows exercise the count and sort without loading extra associations.
+      total = 3109
+      attrs = Conversation.first.attributes.slice('inbox_id', 'contact_id', 'assignee_id', 'contact_inbox_id')
+      Conversation.insert_all!((total - sizes.last).times.map do |i|
+        attrs.merge('last_activity_at' => 1.year.ago, 'display_id' => -1 - i)
+      end)
+    end
     counts = sizes.map do |size|
       count = sample("list-#{size}") do
-        measure_request('/api/v1/conversations', status: 'all', page: 1, per_page: size)
+        measure_request('/api/v1/conversations', status: 'all', assignee_type: 'all', page: 1, per_page: size)
       end
       body = response.parsed_body
       expect(body['data'].size).to eq(size)
-      expect(body.dig('meta', 'total')).to eq(sizes.last)
+      expect(body.dig('meta', 'total')).to eq(total)
       body['data'].each do |row|
         expect(row.dig('contact', 'thumbnail')).to eq('')
         expect(row.dig('assignee', 'id')).to eq(user.id)
@@ -70,6 +79,35 @@ RSpec.describe 'CRM navigation query budgets', type: :request do
       count
     end
     expect(counts.last).to be <= [40, counts.first + 1].min
+  end
+
+  it 'orders across pages and counts only matching conversations for list filters' do
+    3.times { |index| seed_conversation(index) }
+    rows = Conversation.order(:id).to_a
+    time = 1.day.ago
+    rows.each { |row| row.update_columns(last_activity_at: time) }
+    rows.first.update_columns(last_activity_at: time - 1.hour, assignee_id: nil)
+    url = '/api/v1/conversations'
+    ids = [1, 2].flat_map do |page|
+      measure_request(url, status: 'all', assignee_type: 'all', sort_by: 'last_activity_at_asc', page: page, per_page: 2)
+      expect(response.parsed_body.dig('meta', 'total')).to eq(3)
+      response.parsed_body.fetch('data').pluck('id')
+    end
+    expect(ids).to eq([rows.first.id, rows.last.id, rows.second.id])
+    measure_request(url, status: 'all', assignee_type: 'unassigned')
+    expect(response.parsed_body.dig('meta', 'total')).to eq(1)
+  end
+
+  it 'restores unread state after reloading the list without creating a message' do
+    seed_conversation(1)
+    row = Conversation.first
+    row.update_columns(agent_last_seen_at: 1.minute.from_now, assignee_last_seen_at: 1.minute.from_now)
+    expect do
+      post "/api/v1/conversations/#{row.id}/unread", headers: { 'Authorization' => 'Bearer synthetic' }
+      expect(response).to have_http_status(:ok)
+    end.not_to change(Message, :count)
+    measure_request('/api/v1/conversations', status: 'all')
+    expect(response.parsed_body.dig('data', 0, 'unread_count')).to eq(1)
   end
 
   it 'loads actual avatar blobs together and falls back to entered_at without movement history' do

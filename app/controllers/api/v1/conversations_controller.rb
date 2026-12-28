@@ -59,7 +59,7 @@ class Api::V1::ConversationsController < Api::V1::BaseController
         labels_by_title: labels_by_title,
         labels_by_id: labels_by_id
       ),
-      meta: conversations_pagination_meta,
+      meta: conversations_pagination_meta(result[:pagination_total]),
       message: 'Conversations retrieved successfully'
     )
   end
@@ -567,10 +567,10 @@ class Api::V1::ConversationsController < Api::V1::BaseController
     @label_indexes ||= Labels::TagChipResolver.indexes_for(Label.all.to_a)
   end
 
-  def conversations_pagination_meta
+  def conversations_pagination_meta(known_total = nil)
     current_page = @conversations.respond_to?(:current_page) ? @conversations.current_page : 1
     per_page = @conversations.respond_to?(:limit_value) ? @conversations.limit_value : @conversations.size
-    total = @conversations.respond_to?(:total_count) ? @conversations.total_count : @conversations.size
+    total = known_total || (@conversations.respond_to?(:total_count) ? @conversations.total_count : @conversations.size)
     total_pages = per_page.to_i.positive? ? (total.to_f / per_page.to_i).ceil : 1
     total_pages = 1 if total_pages < 1
 

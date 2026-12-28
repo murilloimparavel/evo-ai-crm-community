@@ -32,6 +32,29 @@ RSpec.describe AutomationRules::ConversationActionHandlers do
     ).as_null_object
   end
 
+  it 'keeps a queue handoff unassigned across automation, a retry and another inbound message' do
+    conversation.update!(status: :pending, label_list: %w[crcn_ia_conversando])
+    allow_any_instance_of(Inbox).to receive(:enable_auto_assignment?).and_return(true)
+    expect(AutoAssignment::AgentAssignmentService).not_to receive(:new)
+    expect(conversation.queue_handoff!).to be(true)
+    stamp = conversation.reload.additional_attributes.fetch('sofia_queue_since')
+    agent = User.create!(name: 'Synthetic', email: "qa-#{SecureRandom.hex(4)}@example.com")
+    conversation.inbox.members << agent
+    host.send(:assign_agent, [agent.id])
+    host.send(:assign_team, [Team.create!(name: 'Synthetic').id])
+    host.change_status(['pending'])
+    host.remove_label(%w[crcn_humano_atendendo])
+    host.add_label(%w[crcn_ia_conversando])
+    Message.create!(conversation: conversation, inbox: conversation.inbox, sender: conversation.contact,
+                    message_type: :incoming, content: 'Mais uma dúvida')
+    expect(conversation.reload).to be_sofia_queue
+    expect(conversation.label_list).to contain_exactly('crcn_humano_atendendo')
+    expect(conversation.queue_handoff!).to be(true)
+    expect(conversation.reload.additional_attributes.fetch('sofia_queue_since')).to eq(stamp)
+    conversation.update!(assignee: User.create!(name: 'QA', email: "qa-#{SecureRandom.hex(4)}@example.com"))
+    expect(conversation.reload.additional_attributes).not_to have_key('sofia_queue_since')
+  end
+
   it 'keeps the human marker across a late AI rule and preserves unrelated tags' do
     conversation.update!(status: :pending, label_list: %w[reserva crcn_ia_conversando])
     host.add_label(%w[crcn_humano_atendendo])

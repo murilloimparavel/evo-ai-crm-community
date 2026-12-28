@@ -30,6 +30,55 @@ RSpec.describe 'Verified service handoff', type: :request do
     expect(conversation.reload).to be_pending
   end
 
+  it 'opens the unassigned human queue and replaces the bot marker' do
+    post "/api/v1/conversations/#{conversation.display_id}/toggle_status",
+         params: { status: 'open', bot_handoff: true, queue_only: true }, headers: headers, as: :json
+
+    expect(response).to have_http_status(:ok)
+    expect(response.parsed_body.fetch('data')).to include(
+      'status' => 'open', 'assignee_id' => nil, 'team_id' => nil
+    )
+    expect(conversation.reload).to have_attributes(status: 'open', assignee_id: nil, team_id: nil)
+    expect(conversation.label_list).to contain_exactly('crcn_humano_atendendo')
+  end
+
+  it 'leaves the queue only when claimed and refuses a late transfer' do
+    inbox.members << agent
+    base = "/api/v1/conversations/#{conversation.display_id}"
+    payload = { status: 'open', bot_handoff: true, queue_only: true }
+    post "#{base}/toggle_status", params: payload, headers: headers, as: :json
+    expect(Conversation.open.unassigned.exists?(id: conversation.id)).to be(true)
+    post "#{base}/assignments/claim", params: { assignee_id: agent.id }, headers: headers, as: :json
+    expect(response).to have_http_status(:ok)
+    expect(Conversation.open.unassigned.exists?(id: conversation.id)).to be(false)
+    post "#{base}/toggle_status", params: payload, headers: headers, as: :json
+    expect(response).to have_http_status(:conflict)
+    expect(conversation.reload.assignee_id).to eq(agent.id)
+    expect(conversation.additional_attributes).not_to have_key('sofia_queue_since')
+  end
+
+  it 'accepts a repeated queue handoff without changing its unassigned state' do
+    path = "/api/v1/conversations/#{conversation.display_id}/toggle_status"
+    payload = { status: 'open', bot_handoff: true, queue_only: true }
+
+    2.times { post path, params: payload, headers: headers, as: :json }
+
+    expect(response).to have_http_status(:ok)
+    expect(response.parsed_body.fetch('data')).to include(
+      'status' => 'open', 'assignee_id' => nil, 'team_id' => nil
+    )
+    expect(conversation.reload.label_list).to contain_exactly('crcn_humano_atendendo')
+  end
+
+  it 'preserves an owner that exists when the queue handoff obtains the lock' do
+    conversation.update!(assignee: agent)
+    post "/api/v1/conversations/#{conversation.display_id}/toggle_status",
+         params: { status: 'open', bot_handoff: true, queue_only: true }, headers: headers, as: :json
+
+    expect(response).to have_http_status(:conflict)
+    expect(conversation.reload).to have_attributes(status: 'pending', assignee_id: agent.id)
+  end
+
   it 'confirms the assignment and opening through both service endpoints' do
     post "/api/v1/conversations/#{conversation.display_id}/assignments",
          params: { assignee_id: agent.id, bot_handoff: true }, headers: headers, as: :json
@@ -65,9 +114,60 @@ RSpec.describe 'Verified service handoff', type: :request do
     post "/api/v1/conversations/#{conversation.id}/assignments",
          params: { team_id: team.id, bot_handoff: true }, headers: headers, as: :json
     expect(response).to have_http_status(:ok)
+    post "/api/v1/conversations/#{conversation.id}/assignments",
+         params: { team_id: team.id, bot_handoff: true }, headers: headers, as: :json
+    expect(response).to have_http_status(:ok)
     handoff(team_id: team.id)
     expect(response).to have_http_status(:ok)
     expect(response.parsed_body.fetch('data')).to include('team_id' => team.id, 'status' => 'open')
+    expect(conversation.reload).to have_attributes(assignee_id: nil, team_id: team.id)
+  end
+
+  it 'rejects an invalid team without changing an existing owner or status' do
+    conversation.update!(team: Team.create!(name: 'Existing support'))
+    missing_team_id = SecureRandom.uuid
+
+    post "/api/v1/conversations/#{conversation.id}/assignments",
+         params: { team_id: missing_team_id, bot_handoff: true }, headers: headers, as: :json
+
+    expect(response).to have_http_status(:conflict)
+    expect(conversation.reload).to have_attributes(status: 'pending', assignee_id: nil)
+    expect(conversation.team_id).not_to eq(missing_team_id)
+  end
+
+  it 'opens a reachable team atomically even if the confirmation call never arrives' do
+    team = Team.create!(name: 'Post-sales', allow_auto_assign: false)
+    team.members << agent
+    path = "/api/v1/conversations/#{conversation.id}/assignments"
+    payload = { team_id: team.id, bot_handoff: true, open_on_assignment: true }
+    post path, params: payload, headers: headers, as: :json
+    expect(response).to have_http_status(:conflict)
+    expect(conversation.reload).to have_attributes(status: 'pending', team_id: nil)
+    inbox.members << agent
+    post path, params: payload, headers: headers, as: :json
+    expect(response).to have_http_status(:ok)
+    expect(conversation.reload).to have_attributes(status: 'open', team_id: team.id)
+    expect(conversation.label_list).to contain_exactly('crcn_humano_atendendo')
+    expect { post path, params: payload, headers: headers, as: :json }.not_to change { conversation.messages.count }
+    expect(response).to have_http_status(:ok)
+  end
+
+  it 'rolls the assignment back if opening fails inside the lock' do
+    inbox.members << agent
+    allow_any_instance_of(Conversation).to receive(:bot_handoff!).and_raise(ActiveRecord::Rollback)
+    post "/api/v1/conversations/#{conversation.id}/assignments",
+         params: { assignee_id: agent.id, bot_handoff: true, open_on_assignment: true }, headers: headers, as: :json
+    expect(conversation.reload).to have_attributes(status: 'pending', assignee_id: nil)
+  end
+
+  it 'does not replace an existing team with a generated assignee' do
+    inbox.members << agent
+    team = Team.create!(name: 'Original team')
+    conversation.update!(team: team)
+    post "/api/v1/conversations/#{conversation.id}/assignments",
+         params: { assignee_id: agent.id, bot_handoff: true, open_on_assignment: true }, headers: headers, as: :json
+    expect(response).to have_http_status(:conflict)
+    expect(conversation.reload).to have_attributes(team_id: team.id, assignee_id: nil)
   end
 
   it 'never reopens a resolved conversation for a late transfer' do

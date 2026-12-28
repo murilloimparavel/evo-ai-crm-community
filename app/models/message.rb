@@ -465,7 +465,7 @@ class Message < ApplicationRecord
   def reopen_conversation
     return if conversation.muted? || !incoming?
 
-    restore_unowned_bot_conversation if conversation.open?
+    restore_unowned_bot_conversation if conversation.open? && !conversation.sofia_queue?
     conversation.open! if conversation.snoozed?
     reopen_pending_conversation
     reopen_resolved_conversation if conversation.resolved?
@@ -478,6 +478,7 @@ class Message < ApplicationRecord
     return unless conversation.label_list.include?('crcn_ia_conversando')
 
     conversation.with_lock do
+      next if conversation.sofia_queue?
       next unless conversation.open? && !conversation.muted? && conversation.assignee_id.nil? && conversation.team_id.nil?
       next unless conversation.label_list.include?('crcn_ia_conversando')
       next if conversation.label_list.include?('crcn_humano_atendendo')

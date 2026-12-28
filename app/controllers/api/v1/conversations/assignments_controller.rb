@@ -42,17 +42,42 @@ class Api::V1::Conversations::AssignmentsController < Api::V1::Conversations::Ba
     @conversation.with_lock do
       fields = %i[assignee_id team_id].select { |field| params.key?(field) }
       field = fields.first
-      valid = fields.one? && params[field].is_a?(String) && params[field].present?
+      valid = fields.one? && handoff_id?(params[field])
       valid &&= @conversation.pending? || @conversation.open?
-      valid &&= @conversation[field].blank? || @conversation[field] == params[field]
+      valid &&= @conversation[field].blank? || @conversation[field].to_s == params[field].to_s
       valid &&= @conversation.assignee_id.blank? if field == :team_id
       unless valid
         render json: { code: 'ERR_HANDOFF_DESTINATION' }, status: :conflict
         next
       end
 
-      field == :assignee_id ? set_agent : set_team
+      if params[:open_on_assignment] == true
+        open_assigned_handoff(field)
+      else
+        field == :assignee_id ? set_agent : set_team
+      end
     end
+  end
+
+  # Still inside the conversation lock. A lost response must not strand
+  # an assigned conversation in the bot queue before the confirmation call.
+  def open_assigned_handoff(field)
+    members = @conversation.inbox.members
+    id = params[field]
+    reachable = if field == :team_id
+                  Team.exists?(id: id) && members.exists?(id: TeamMember.where(team_id: id).select(:user_id))
+                else
+                  @conversation.team_id.nil? && members.exists?(id: id)
+                end
+    return render json: { code: 'ERR_HANDOFF_DESTINATION' }, status: :conflict unless reachable
+
+    @conversation.update!(field => id) if @conversation[field].blank?
+    @conversation.bot_handoff! if @conversation.pending? || @conversation.label_list.include?('crcn_ia_conversando')
+    success_response(data: @conversation.slice(:status, :assignee_id, :team_id), message: 'Handoff assigned')
+  end
+
+  def handoff_id?(value)
+    (value.is_a?(String) || value.is_a?(Integer)) && value.present?
   end
 
   def claim_for(agent)

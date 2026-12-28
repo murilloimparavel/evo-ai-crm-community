@@ -61,6 +61,7 @@ class Conversation < ApplicationRecord
   validates :contact_id, presence: true
   before_validation :validate_additional_attributes
   before_save :ensure_snooze_until_reset
+  before_save :clear_sofia_queue_marker, unless: :sofia_queue?
   before_create :ensure_display_id
   validates :additional_attributes, jsonb_attributes_length: true
   validates :custom_attributes, jsonb_attributes_length: true
@@ -202,6 +203,39 @@ class Conversation < ApplicationRecord
     end
     create_bot_handoff_activity
     dispatcher_dispatch(CONVERSATION_BOT_HANDOFF)
+  end
+
+  def sofia_queue?
+    open? && assignee_id.nil? && team_id.nil? && additional_attributes&.key?('sofia_queue_since')
+  end
+
+  def clear_sofia_queue_marker
+    self.additional_attributes = additional_attributes.except('sofia_queue_since') if additional_attributes&.key?('sofia_queue_since')
+  end
+  private :clear_sofia_queue_marker
+
+  # Opens the shared human queue without assigning the conversation. The row
+  # lock makes the ownership check atomic with the status and label update.
+  def queue_handoff!
+    changed = false
+    with_lock do
+      next false unless (pending? || open?) && assignee_id.nil? && team_id.nil?
+
+      labels = Array(label_list).map(&:to_s)
+      target_labels = handoff_labels('crcn_humano_atendendo', labels)
+      changed = !sofia_queue? || labels.sort != target_labels.sort
+      if changed
+        since = additional_attributes&.fetch('sofia_queue_since', nil) || Time.current.to_i
+        update!(status: :open, label_list: target_labels,
+                additional_attributes: (additional_attributes || {}).merge('sofia_queue_since' => since))
+      end
+      true
+    end.tap do |accepted|
+      if accepted && changed
+        create_bot_handoff_activity
+        dispatcher_dispatch(CONVERSATION_BOT_HANDOFF)
+      end
+    end
   end
 
   # Reverse human→bot handoff (EVO-1680). Validates that the inbox has an

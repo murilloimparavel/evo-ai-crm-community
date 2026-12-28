@@ -40,17 +40,17 @@ RSpec.describe 'Sofia HTTP loopback', type: :request do
     msg
   end
 
-  def exchange(expected_path)
+  def exchange(expected_path, method = 'POST')
     Timeout.timeout(35) do
       socket = @server.accept
       begin
-        expect(socket.gets.split.first(2)).to eq(['POST', expected_path])
+        expect(socket.gets.split.first(2)).to eq([method, expected_path])
         headers = {}
         while (line = socket.gets) && !line.strip.empty?
           key, value = line.split(':', 2)
           headers[key.downcase] = value.strip
         end
-        payload = JSON.parse(socket.read(Integer(headers.fetch('content-length'))))
+        payload = JSON.parse(socket.read(Integer(headers.fetch('content-length')))) unless method == 'GET'
         code, body = yield payload, headers
         socket.write("HTTP/1.1 #{code} QA\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: #{body.bytesize}\r\n\r\n#{body}")
       ensure
@@ -113,27 +113,70 @@ RSpec.describe 'Sofia HTTP loopback', type: :request do
   end
 
   it 'uses the Processor ADK transfer tool against the service endpoints' do
+    transfer_twice(:agent)
+  end
+
+  it 'routes a payment review once to the configured team despite a supplied user id' do
+    transfer_twice(:team)
+  end
+
+  it 'keeps Sofia in the shared queue across retries and new customer messages until an explicit return' do
+    transfer_twice(:queue)
+    expect(conversation.reload).to be_sofia_queue
+    expect(conversation.label_list).to contain_exactly('crcn_humano_atendendo')
+    msg = Message.create!(conversation: conversation, inbox: inbox, sender: contact, message_type: :incoming, content: 'E o pagamento?')
+    BotRuntime::ProcessMessageEventJob.perform_now(BotRuntime::MessageEvent.find_by!(message: msg).id)
+    expect(conversation.reload).to be_sofia_queue
+    expect(BotRuntime::Delivery.where(message: msg).where.not(delivered_at: nil)).to be_empty
+    conversation.return_to_bot!
+    expect(conversation.reload).to be_pending
+    expect(conversation.additional_attributes).not_to have_key('sofia_queue_since')
+    current = deliver('Quero outra reserva')
+    ai('Nova reserva')
+    callback([current.id], 200)
+  end
+
+  def transfer_twice(target)
     python = ENV.fetch('SOFIA_QA_PYTHON')
     processor = ENV.fetch('SOFIA_QA_PROCESSOR')
     agent = User.create!(name: 'QA', email: "qa-#{SecureRandom.hex(4)}@example.com")
+    inbox.members << agent
+    team = Team.create!(name: 'Synthetic support', allow_auto_assign: false)
+    team.members << agent
     token = SecureRandom.hex(32)
     allow(ENV).to receive(:[]).and_call_original
     allow(ENV).to receive(:[]).with('EVOAI_CRM_API_TOKEN').and_return(token)
     script = <<~PY
       import asyncio, sys
+      from types import SimpleNamespace
       import runpy
       runpy.run_path("tests/conftest.py")
       from src.services.adk.tools.evo_crm.transfer_to_human import create_transfer_to_human_tool
-      result = asyncio.run(create_transfer_to_human_tool().func(conversation_id=sys.argv[1], assignee_id=sys.argv[2]))
-      assert result.get("terminal_handoff") and result["status"] == "success"
+      rules = [{"target_type": "team", "target_id": sys.argv[3], "action": "transfer"}] if sys.argv[3] else []
+      ctx = SimpleNamespace(state={"evoai_crm_data": {"conversation_id": sys.argv[1]}})
+      from src.services.adk.tool_builder import ToolBuilder
+      tools = ToolBuilder().build_tools({"_runtime_agent_name": "subagent_posvenda_crcn", "transfer_to_human": True, "transfer_rules": rules})
+      tool = next(t for t in tools if t.name=="transfer_to_human") if sys.argv[4]=="queue" else create_transfer_to_human_tool(rules)
+      for _ in range(2):
+          result = asyncio.run(tool.func(
+              tool_context=ctx, assignee_id=sys.argv[2], reason="Conferência de pagamento"
+          ))
+          assert result.get("terminal_handoff") and result["status"] == "success"
     PY
     pid = Process.spawn({ 'EVO_AI_CRM_URL' => @url, 'EVOAI_CRM_API_TOKEN' => token,
                           'POSTGRES_CONNECTION_STRING' => 'postgresql://test@127.0.0.1:1/test', 'NO_PROXY' => '127.0.0.1', 'PYTHONPATH' => processor },
-                        python, '-c', script, conversation.id, agent.id, chdir: processor, out: File::NULL)
-    %w[assignments toggle_status].each do |action|
-      path = "/api/v1/conversations/#{conversation.id}/#{action}"
-      exchange(path) do |payload, headers|
-        post path, params: payload, headers: { 'X-Service-Token' => headers.fetch('x-service-token') }, as: :json
+                        python, '-c', script, conversation.id, agent.id, (target == :agent ? '' : team.id), target.to_s, chdir: processor, out: File::NULL)
+    base = "/api/v1/conversations/#{conversation.id}"
+    actions = target == :queue ? [nil, 'toggle_status', nil, 'toggle_status'] : [nil, 'assignments', 'toggle_status', nil]
+    actions.each do |action|
+      path = action ? "#{base}/#{action}" : base
+      exchange(path, action ? 'POST' : 'GET') do |payload, headers|
+        auth = { 'X-Service-Token' => headers.fetch('x-service-token') }
+        if action
+          post path, params: payload, headers: auth, as: :json
+        else
+          get path, headers: auth, as: :json
+        end
         expect(response.status).to eq(200)
         [response.status, response.body]
       end
@@ -142,7 +185,13 @@ RSpec.describe 'Sofia HTTP loopback', type: :request do
     pid = nil
     expect(result).to be_success
     expect(conversation.reload).to be_open
-    expect(conversation.assignee_id).to eq(agent.id)
+    if target == :queue
+      expect(conversation).to have_attributes(team_id: nil, assignee_id: nil)
+    elsif target == :team
+      expect(conversation).to have_attributes(team_id: team.id, assignee_id: nil)
+    else
+      expect(conversation.assignee_id).to eq(agent.id)
+    end
     expect(conversation.messages.outgoing).to be_empty
   ensure
     if pid && !Process.waitpid(pid, Process::WNOHANG)

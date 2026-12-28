@@ -35,6 +35,7 @@ module AutomationRules
 
       @conversation.with_lock do
         target_status = status[0].to_s
+        next if target_status == 'pending' && @conversation.sofia_queue?
         next if protect_unowned_bot_conversation_from_automation_reopen?(target_status)
 
         @conversation.update!(status: target_status)
@@ -83,7 +84,9 @@ module AutomationRules
       return unless agent_belongs_to_inbox?(agent_ids)
 
       @agent = User.find_by(id: agent_ids)
-      @conversation.update!(assignee_id: @agent.id) if @agent.present?
+      return unless @agent.present?
+
+      @conversation.with_lock { @conversation.update!(assignee_id: @agent.id) unless @conversation.sofia_queue? }
     end
 
     def assign_team(team_ids = [])
@@ -98,7 +101,7 @@ module AutomationRules
       # means the team is being unassigned.
       return unless !team_ids[0].nil? && team_belongs_to_account?(team_ids)
 
-      @conversation.update!(team_id: team_ids[0])
+      @conversation.with_lock { @conversation.update!(team_id: team_ids[0]) unless @conversation.sofia_queue? }
     end
 
     # --- Labels (conversation OR contact) ----------------------------------
@@ -140,6 +143,7 @@ module AutomationRules
       if @conversation
         targets = resolve_label_titles(labels)
         @conversation.with_lock do
+          targets = targets - ['crcn_humano_atendendo'] if @conversation.sofia_queue?
           @conversation.update!(label_list: @conversation.label_list - targets)
         end
       elsif @contact

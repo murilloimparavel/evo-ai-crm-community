@@ -102,6 +102,11 @@ module KnowledgeRuntime
 
     def self.handoff!(conversation, payload)
       raise Denied unless (payload.keys - %w[tool team_id assignee_id]).empty?
+      if conversation.crcn_handoff_marked?(conversation.label_list.to_a)
+        raise Denied unless conversation.queue_handoff!
+
+        return { 'status' => 'success', 'terminal_handoff' => true }
+      end
       raise Denied unless payload['team_id'].present? ^ payload['assignee_id'].present?
 
       target = payload['team_id'].presence || payload['assignee_id']

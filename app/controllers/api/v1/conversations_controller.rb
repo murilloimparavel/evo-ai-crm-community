@@ -366,7 +366,14 @@ class Api::V1::ConversationsController < Api::V1::BaseController
 
   def toggle_status
     # FIXME: move this logic into a service object
-    if service_authenticated? && params[:bot_handoff] == true
+    if service_authenticated? && params[:bot_handoff] == true && params[:queue_only] == true && params[:status] == 'open'
+      return render json: { code: 'ERR_HANDOFF_DESTINATION' }, status: :conflict unless @conversation.queue_handoff!
+
+      return render json: { code: 'ERR_HANDOFF_DESTINATION' }, status: :conflict unless @conversation.reload.sofia_queue?
+
+      data = @conversation.slice(:status, :assignee_id, :team_id)
+      return success_response(data: data, message: 'Conversation opened in the human queue')
+    elsif service_authenticated? && params[:bot_handoff] == true
       return render json: { code: 'ERR_HANDOFF_DESTINATION' }, status: :conflict unless confirm_bot_destination
     elsif service_authenticated? && params[:status] == 'open' && @conversation.pending? &&
           @conversation.label_list.include?('crcn_ia_conversando') && !@conversation.label_list.include?('crcn_humano_atendendo') &&
@@ -417,7 +424,8 @@ class Api::V1::ConversationsController < Api::V1::BaseController
     field = destinations.first
     @conversation.with_lock do
       next false unless @conversation.pending? || @conversation.open?
-      next false unless @conversation[field].present? && @conversation[field].to_s == params[field]
+      next false unless @conversation[field].present? && @conversation[field].to_s == params[field].to_s
+      next false unless field == :assignee_id ? @conversation.assignee.present? : @conversation.team.present?
 
       @conversation.bot_handoff! if @conversation.pending?
       @conversation.open?

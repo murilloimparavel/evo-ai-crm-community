@@ -159,6 +159,20 @@ RSpec.describe 'Sofia P0 synthetic conversation journeys', type: :request do
     expect(conversation.messages.outgoing.count).to eq(1)
   end
 
+  it 'confirms a shared queue terminal reply once without assigning the supplied agent' do
+    source = incoming('Preciso de atendimento humano')
+    conversation.update!(status: :pending, label_list: %w[crcn_ia_conversando])
+    KnowledgeRuntime::Actions.send(:execute!, conversation, { 'tool' => 'handoff', 'assignee_id' => human_user.id })
+    expect(conversation.reload).to be_sofia_queue
+    2.times do
+      post "/webhooks/bot_runtime/postback/#{conversation.display_id}",
+           params: { content: 'handoff', force: true, runtime_delivery_id: 'terminal:0',
+                     source_message_ids: [source.id], source_agent_bot_id: bot.id }, as: :json
+      expect(response).to have_http_status(:ok)
+    end
+    expect(conversation.messages.outgoing.count).to eq(1)
+  end
+
   it 'still accepts a verified current terminal response after explicit transfer exactly once' do
     source = incoming('Preciso de atendimento humano')
     conversation.update!(assignee: human_user)

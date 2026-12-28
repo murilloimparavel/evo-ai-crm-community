@@ -534,7 +534,21 @@ class Message < ApplicationRecord
   def reopen_resolved_conversation
     # mark resolved bot conversation as pending to be reopened by bot processor service
     if conversation.inbox.active_bot?
-      conversation.pending!
+      conversation.with_lock do
+        next unless conversation.resolved?
+
+        attributes = (conversation.additional_attributes || {}).except('sofia_reopen_assignment_snapshot')
+        if reopened_by_contact? && (conversation.assignee_id.present? || conversation.team_id.present?)
+          attributes = attributes.merge(
+            'sofia_reopen_assignment_snapshot' => {
+              'message_id' => id.to_s,
+              'assignee_id' => conversation.assignee_id&.to_s,
+              'team_id' => conversation.team_id&.to_s
+            }
+          )
+        end
+        conversation.update!(status: :pending, additional_attributes: attributes)
+      end
     elsif conversation.inbox.api?
       Current.executed_by = sender if reopened_by_contact?
       conversation.open!

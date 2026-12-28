@@ -55,6 +55,67 @@ RSpec.describe AutomationRules::ConversationActionHandlers do
     expect(conversation.reload.additional_attributes).not_to have_key('sofia_queue_since')
   end
 
+  it 'clears only the assignment inherited from a resolved conversation reopened for Sofia' do
+    agent = User.create!(name: 'Inherited', email: "inherited-#{SecureRandom.hex(4)}@example.com")
+    team = Team.create!(name: 'Inherited team')
+    team.members << agent
+    conversation.update!(status: :resolved, assignee: agent, team: team, label_list: ['crcn_ia_conversando'])
+    allow_any_instance_of(Inbox).to receive(:active_bot?).and_return(true)
+
+    Message.create!(conversation: conversation, inbox: conversation.inbox, sender: conversation.contact,
+                    message_type: :incoming, content: 'Nova mensagem')
+
+    snapshot = conversation.reload.additional_attributes.fetch('sofia_reopen_assignment_snapshot')
+    expect(conversation).to be_pending
+    expect(snapshot).to include('assignee_id' => agent.id.to_s, 'team_id' => team.id.to_s)
+    expect(conversation.queue_handoff!).to be(true)
+    expect(conversation.reload).to be_sofia_queue
+    expect(conversation.assignee_id).to be_nil
+    expect(conversation.team_id).to be_nil
+    expect(conversation.additional_attributes).not_to have_key('sofia_reopen_assignment_snapshot')
+  end
+
+  it 'preserves an inherited assignment after an open and pending cycle' do
+    original_agent = User.create!(name: 'Original', email: "original-#{SecureRandom.hex(4)}@example.com")
+    conversation.update!(status: :resolved, assignee: original_agent, label_list: ['crcn_ia_conversando'])
+    allow_any_instance_of(Inbox).to receive(:active_bot?).and_return(true)
+    Message.create!(conversation: conversation, inbox: conversation.inbox, sender: conversation.contact,
+                    message_type: :incoming, content: 'Nova mensagem')
+
+    conversation.open!
+    conversation.pending!
+    expect(conversation.reload.queue_handoff!).to be(false)
+    expect(conversation.reload.assignee_id).to eq(original_agent.id)
+  end
+
+  it 'preserves an inherited assignment after a human reply' do
+    original_agent = User.create!(name: 'Original', email: "original-#{SecureRandom.hex(4)}@example.com")
+    conversation.update!(status: :resolved, assignee: original_agent, label_list: ['crcn_ia_conversando'])
+    allow_any_instance_of(Inbox).to receive(:active_bot?).and_return(true)
+    Message.create!(conversation: conversation, inbox: conversation.inbox, sender: conversation.contact,
+                    message_type: :incoming, content: 'Nova mensagem')
+
+    Message.create!(conversation: conversation, inbox: conversation.inbox, sender: original_agent,
+                    message_type: :outgoing, content: 'Atendimento iniciado')
+    expect(conversation.reload.queue_handoff!).to be(false)
+    expect(conversation.reload.assignee_id).to eq(original_agent.id)
+  end
+
+  it 'preserves an inherited assignment after a human assignment change' do
+    original_agent = User.create!(name: 'Original', email: "original-#{SecureRandom.hex(4)}@example.com")
+    new_agent = User.create!(name: 'New', email: "new-#{SecureRandom.hex(4)}@example.com")
+    conversation.update!(status: :resolved, assignee: original_agent, label_list: ['crcn_ia_conversando'])
+    allow_any_instance_of(Inbox).to receive(:active_bot?).and_return(true)
+    Message.create!(conversation: conversation, inbox: conversation.inbox, sender: conversation.contact,
+                    message_type: :incoming, content: 'Nova mensagem')
+
+    conversation.update!(assignee: new_agent)
+
+    expect(conversation.reload.additional_attributes).not_to have_key('sofia_reopen_assignment_snapshot')
+    expect(conversation.queue_handoff!).to be(false)
+    expect(conversation.reload.assignee_id).to eq(new_agent.id)
+  end
+
   it 'keeps the human marker across a late AI rule and preserves unrelated tags' do
     conversation.update!(status: :pending, label_list: %w[reserva crcn_ia_conversando])
     host.add_label(%w[crcn_humano_atendendo])

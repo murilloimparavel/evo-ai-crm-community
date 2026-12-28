@@ -62,6 +62,7 @@ class Conversation < ApplicationRecord
   before_validation :validate_additional_attributes
   before_save :ensure_snooze_until_reset
   before_save :clear_sofia_queue_marker, unless: :sofia_queue?
+  before_save :clear_sofia_reopen_assignment_snapshot, if: :invalidate_sofia_reopen_snapshot?
   before_create :ensure_display_id
   validates :additional_attributes, jsonb_attributes_length: true
   validates :custom_attributes, jsonb_attributes_length: true
@@ -214,20 +215,49 @@ class Conversation < ApplicationRecord
   end
   private :clear_sofia_queue_marker
 
+  def clear_sofia_reopen_assignment_snapshot
+    return unless additional_attributes&.key?('sofia_reopen_assignment_snapshot')
+
+    self.additional_attributes = additional_attributes.except('sofia_reopen_assignment_snapshot')
+  end
+  private :clear_sofia_reopen_assignment_snapshot
+
+  def invalidate_sofia_reopen_snapshot?
+    !pending? || will_save_change_to_assignee_id? || will_save_change_to_team_id?
+  end
+  private :invalidate_sofia_reopen_snapshot?
+
+  def inherited_sofia_assignment?(snapshot)
+    return false unless pending? && snapshot.is_a?(Hash) && inbox.active_bot?
+    return false unless label_list.include?('crcn_ia_conversando') && !label_list.include?('crcn_humano_atendendo')
+    return false unless snapshot['assignee_id'] == assignee_id&.to_s && snapshot['team_id'] == team_id&.to_s
+
+    reopening = messages.incoming.find_by(id: snapshot['message_id'], sender_type: 'Contact', private: false)
+    reopening.present? && !messages.where(sender_type: 'User').where('created_at >= ?', reopening.created_at).exists?
+  end
+  private :inherited_sofia_assignment?
+
   # Opens the shared human queue without assigning the conversation. The row
   # lock makes the ownership check atomic with the status and label update.
   def queue_handoff!
     changed = false
     with_lock do
-      next false unless (pending? || open?) && assignee_id.nil? && team_id.nil?
+      next false unless pending? || open?
+
+      attributes = additional_attributes || {}
+      snapshot = attributes['sofia_reopen_assignment_snapshot']
+      assigned = assignee_id.present? || team_id.present?
+      next false if assigned && !inherited_sofia_assignment?(snapshot)
 
       labels = Array(label_list).map(&:to_s)
       target_labels = handoff_labels('crcn_humano_atendendo', labels)
       changed = !sofia_queue? || labels.sort != target_labels.sort
       if changed
-        since = additional_attributes&.fetch('sofia_queue_since', nil) || Time.current.to_i
+        since = attributes.fetch('sofia_queue_since', nil) || Time.current.to_i
+        attributes = attributes.except('sofia_reopen_assignment_snapshot')
         update!(status: :open, label_list: target_labels,
-                additional_attributes: (additional_attributes || {}).merge('sofia_queue_since' => since))
+                assignee_id: nil, team_id: nil,
+                additional_attributes: attributes.merge('sofia_queue_since' => since))
       end
       true
     end.tap do |accepted|

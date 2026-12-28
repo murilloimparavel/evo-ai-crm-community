@@ -10,6 +10,7 @@ RSpec.describe 'Conversation#bot_handoff! activity', type: :model do
   let(:inbox) { Inbox.create!(name: 'Test Inbox', channel: channel) }
   let(:contact) { Contact.create!(name: 'Contact', email: "c-#{SecureRandom.hex(4)}@test.com") }
   let(:contact_inbox) { ContactInbox.create!(inbox: inbox, contact: contact, source_id: SecureRandom.hex(4)) }
+  let(:human_user) { User.create!(name: 'Agent', email: "agent-#{SecureRandom.hex(4)}@test.com") }
   let(:conversation) do
     conv = Conversation.create!(inbox: inbox, contact: contact, contact_inbox: contact_inbox)
     # Bypass the callback that auto-opens new conversations to set up a real
@@ -59,6 +60,34 @@ RSpec.describe 'Conversation#bot_handoff! activity', type: :model do
     conversation.bot_handoff!
 
     expect(conversation.reload).to be_open
+  end
+
+  it 'sets the human handoff label and removes the bot label atomically' do
+    conversation.update!(label_list: %w[crcn_ia_conversando other])
+
+    conversation.bot_handoff!
+
+    expect(conversation.reload.label_list).to match_array(%w[crcn_humano_atendendo other])
+  end
+
+  it 'does not let a late bot handoff overwrite an active human conversation' do
+    open_conversation = Conversation.create!(
+      inbox: inbox, contact: contact, contact_inbox: contact_inbox,
+      status: :open, assignee: human_user, label_list: ['crcn_humano_atendendo']
+    )
+
+    expect { open_conversation.bot_handoff! }.not_to change { open_conversation.reload.label_list }
+    expect(open_conversation).to be_open
+    expect(open_conversation.assignee_id).to eq(human_user.id)
+  end
+
+  it 'allows pending to open while preserving an existing human label' do
+    conversation.update!(label_list: ['crcn_humano_atendendo'])
+
+    conversation.bot_handoff!
+
+    expect(conversation.reload).to be_open
+    expect(conversation.label_list).to include('crcn_humano_atendendo')
   end
 
   it 'persists a valid activity Message row with the handoff metadata' do
@@ -117,6 +146,14 @@ RSpec.describe 'Conversation#return_to_bot!', type: :model do
       expect { open_conversation.return_to_bot! }
         .to change { open_conversation.reload.status }.from('open').to('pending')
         .and change { open_conversation.reload.assignee_id }.from(human_user.id).to(nil)
+    end
+
+    it 'removes the human label and leaves only the bot handoff label' do
+      open_conversation.update!(label_list: %w[crcn_humano_atendendo crcn_ia_conversando other])
+
+      open_conversation.return_to_bot!
+
+      expect(open_conversation.reload.label_list).to match_array(%w[crcn_ia_conversando other])
     end
 
     it 'persists a handoff activity message tagged human_to_bot' do

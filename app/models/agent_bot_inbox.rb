@@ -109,6 +109,19 @@ class AgentBotInbox < ApplicationRecord
   # ignored label. Callers log this instead of a generic phrase.
   # Returns a short, log-safe string (no message content, no PII).
   def processing_block_reason(conversation)
+    conversation_labels = if conversation.respond_to?(:label_list)
+                            Array(conversation.label_list).map(&:to_s)
+                          else
+                            []
+                          end
+    if conversation_labels.include?('crcn_humano_atendendo')
+      return 'crcn_humano_atendendo label present'
+    end
+
+    if conversation.status.to_s == 'open' && conversation_labels.include?('crcn_ia_conversando')
+      return 'crcn_ia_conversando label requires pending status'
+    end
+
     if has_ignored_labels?(conversation)
       return "ignored_label present (ignored_label_ids=#{ignored_label_ids.inspect})"
     end

@@ -465,9 +465,44 @@ class Message < ApplicationRecord
   def reopen_conversation
     return if conversation.muted? || !incoming?
 
+    restore_unowned_bot_conversation if conversation.open?
     conversation.open! if conversation.snoozed?
     reopen_pending_conversation
     reopen_resolved_conversation if conversation.resolved?
+  end
+
+  # Never infer an automatic reopening solely from missing ownership. The
+  # latest recorded status transition must confirm it; ambiguity stays human.
+  def restore_unowned_bot_conversation
+    return unless !private? && sender_type == 'Contact' && conversation.assignee_id.nil? && conversation.team_id.nil?
+    return unless conversation.label_list.include?('crcn_ia_conversando')
+
+    conversation.with_lock do
+      next unless conversation.open? && !conversation.muted? && conversation.assignee_id.nil? && conversation.team_id.nil?
+      next unless conversation.label_list.include?('crcn_ia_conversando')
+      next if conversation.label_list.include?('crcn_humano_atendendo')
+
+      binding = conversation.inbox.agent_bot_inbox
+      next unless binding&.active? && binding.allows_conversation_status?(:pending)
+      next if binding.has_ignored_labels?(conversation) || !binding.allows_conversation_labels?(conversation)
+      next unless unattended_system_opening?
+
+      conversation.pending!
+    end
+  end
+
+  def unattended_system_opening?
+    transition = conversation.messages.activity.where("content_attributes::text LIKE '%status_change%'")
+                             .reorder(created_at: :desc).first
+    change = transition&.content_attributes&.dig('status_change')
+    return false unless change.is_a?(Hash) && change['from'] == 'pending' && change['to'] == 'open'
+    return false unless %w[system automation].include?(change.dig('actor', 'type'))
+
+    # An echo from WhatsApp may lack a sender. Treat it as human until proven otherwise.
+    conversation.messages.where('created_at >= ?', transition.created_at).where(
+      "sender_type = 'User' OR (message_type = ? AND private = FALSE AND COALESCE(sender_type, '') <> 'AgentBot')",
+      Message.message_types.fetch('outgoing')
+    ).none?
   end
 
   def reopen_pending_conversation

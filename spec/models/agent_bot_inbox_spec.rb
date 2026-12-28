@@ -83,5 +83,25 @@ RSpec.describe AgentBotInbox do
       expect(blocked.should_process_conversation?(conversation)).to be(false)
       expect(eligible.should_process_conversation?(conversation)).to be(true)
     end
+
+    it 'gives the human handoff label priority when both handoff labels remain' do
+      agent_bot_inbox = described_class.new(allowed_conversation_statuses: %w[open pending])
+
+      reason = agent_bot_inbox.processing_block_reason(
+        conversation(status: 'pending', labels: %w[crcn_humano_atendendo crcn_ia_conversando])
+      )
+
+      expect(reason).to eq('crcn_humano_atendendo label present')
+    end
+
+    it 'blocks the CRCN bot label while the conversation is open' do
+      agent_bot_inbox = described_class.new(allowed_conversation_statuses: ['open'])
+
+      reason = agent_bot_inbox.processing_block_reason(
+        conversation(status: 'open', labels: ['crcn_ia_conversando'])
+      )
+
+      expect(reason).to eq('crcn_ia_conversando label requires pending status')
+    end
   end
 end

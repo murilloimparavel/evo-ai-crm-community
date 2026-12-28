@@ -366,7 +366,21 @@ class Api::V1::ConversationsController < Api::V1::BaseController
 
   def toggle_status
     # FIXME: move this logic into a service object
-    if pending_to_open_by_bot?
+    if service_authenticated? && params[:bot_handoff] == true
+      return render json: { code: 'ERR_HANDOFF_DESTINATION' }, status: :conflict unless confirm_bot_destination
+    elsif service_authenticated? && params[:status] == 'open' && @conversation.pending? &&
+          @conversation.label_list.include?('crcn_ia_conversando') && !@conversation.label_list.include?('crcn_humano_atendendo') &&
+          @conversation.inbox.active_bot?
+      # Older service clients do not provide a destination in toggle_status.
+      # Preserve assigned handoffs, but never turn an unowned bot queue into an open inbox.
+      confirmed = @conversation.with_lock do
+        next false unless @conversation.pending? && (@conversation.assignee_id.present? || @conversation.team_id.present?)
+
+        @conversation.bot_handoff!
+        true
+      end
+      return render json: { code: 'ERR_HANDOFF_DESTINATION' }, status: :conflict unless confirmed
+    elsif pending_to_open_by_bot?
       @conversation.bot_handoff!
     elsif params[:status].present?
       set_conversation_status
@@ -391,6 +405,25 @@ class Api::V1::ConversationsController < Api::V1::BaseController
   rescue Conversations::InvalidHandoffError => e
     error_response(ApiErrorCodes::VALIDATION_ERROR, e.message, status: :unprocessable_entity)
   end
+
+  # The assignment and status calls may race a human, a resolution or a
+  # reassignment. Check the selected destination again under the row lock.
+  def confirm_bot_destination
+    return false unless params[:status] == 'open'
+
+    destinations = %i[assignee_id team_id].select { |field| params[field].present? }
+    return false unless destinations.one?
+
+    field = destinations.first
+    @conversation.with_lock do
+      next false unless @conversation.pending? || @conversation.open?
+      next false unless @conversation[field].present? && @conversation[field].to_s == params[field]
+
+      @conversation.bot_handoff! if @conversation.pending?
+      @conversation.open?
+    end
+  end
+  private :confirm_bot_destination
 
   def pending_to_open_by_bot?
     return false unless Current.user.is_a?(AgentBot)

@@ -192,7 +192,14 @@ class Conversation < ApplicationRecord
   end
 
   def bot_handoff!
-    open!
+    with_lock do
+      labels = Array(label_list).map(&:to_s)
+      changes = { status: :open }
+      if crcn_handoff_marked?(labels)
+        changes[:label_list] = handoff_labels('crcn_humano_atendendo', labels)
+      end
+      update!(changes)
+    end
     create_bot_handoff_activity
     dispatcher_dispatch(CONVERSATION_BOT_HANDOFF)
   end
@@ -206,11 +213,26 @@ class Conversation < ApplicationRecord
     raise Conversations::InvalidHandoffError, 'inbox has no agent bot connected' unless inbox.active_bot?
     raise Conversations::InvalidHandoffError, 'conversation must be open' unless open?
 
-    transaction do
-      update!(status: :pending, assignee_id: nil)
+    with_lock do
+      raise Conversations::InvalidHandoffError, 'conversation must be open' unless open?
+
+      changes = { status: :pending, assignee_id: nil }
+      labels = Array(label_list).map(&:to_s)
+      changes[:label_list] = handoff_labels('crcn_ia_conversando', labels) if crcn_handoff_marked?(labels)
+      update!(changes)
     end
     create_human_handoff_activity
     dispatcher_dispatch(CONVERSATION_HUMAN_HANDOFF)
+  end
+
+  def crcn_handoff_marked?(labels)
+    (labels & %w[crcn_humano_atendendo crcn_ia_conversando]).any?
+  end
+
+  def handoff_labels(target_label, current_labels = Array(label_list).map(&:to_s))
+    labels = current_labels - %w[crcn_humano_atendendo crcn_ia_conversando]
+    labels << target_label
+    labels
   end
 
   def unread_messages

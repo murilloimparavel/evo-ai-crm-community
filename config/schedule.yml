@@ -124,3 +124,8 @@ bot_runtime_reconcile_history_job:
   cron: '* * * * *'
   class: 'BotRuntime::ReconcileHistoryJob'
   queue: scheduled_jobs
+
+bot_runtime_quarantine_routing_job:
+  cron: '* * * * *'
+  class: 'BotRuntime::QuarantineRoutingJob'
+  queue: scheduled_jobs

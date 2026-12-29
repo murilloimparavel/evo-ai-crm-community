@@ -20,27 +20,24 @@ module AgentBots
 
       redis.call('HSET', KEYS[1], 'tokens', tokens, 'updated_at', now)
       redis.call('EXPIRE', KEYS[1], ttl)
-      return wait_seconds
+      return tostring(wait_seconds)
     LUA
 
     def self.acquire_delay
       per_minute = Integer(ENV.fetch('SESSION_SYNC_RATE_LIMIT_PER_MINUTE', '30'), 10)
-      per_minute = per_minute.clamp(1, 600)
+      per_minute = per_minute.clamp(1, 30)
       refill_per_second = per_minute / 60.0
-      capacity = [per_minute, 5].min
+      capacity = 1 # History must not burst into the live agent pool.
       ttl = (capacity / refill_per_second).ceil + 60
 
       Sidekiq.redis do |redis|
-        redis.eval(
-          TOKEN_BUCKET_SCRIPT,
-          keys: [REDIS_KEY],
-          argv: [Time.now.to_f, refill_per_second, capacity, ttl]
-        ).to_f
+        # Sidekiq 7 uses redis-client. Keyword arrays are invalid command arguments.
+        Float(redis.call('EVAL', TOKEN_BUCKET_SCRIPT, 1, REDIS_KEY,
+                         Time.now.to_f.to_s, refill_per_second.to_s, capacity, ttl))
       end
-    rescue ArgumentError, TypeError => e
-      Rails.logger.error "[SessionSync] Invalid rate-limit configuration: #{e.class}"
-      # Fail open on bad configuration so jobs do not reschedule forever.
-      0.0
+    rescue ArgumentError, TypeError, RedisClient::Error => e
+      Rails.logger.error "[SessionSync] Limiter unavailable, deferring history: #{e.class}"
+      60.0
     end
   end
 end

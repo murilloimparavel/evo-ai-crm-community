@@ -229,10 +229,21 @@ class Conversation < ApplicationRecord
 
   def inherited_sofia_assignment?(snapshot)
     return false unless pending? && snapshot.is_a?(Hash) && inbox.active_bot?
-    return false unless label_list.include?('crcn_ia_conversando') && !label_list.include?('crcn_humano_atendendo')
+    return false if label_list.include?('crcn_humano_atendendo')
+    return false unless snapshot.key?('assignee_id') && snapshot.key?('team_id')
     return false unless snapshot['assignee_id'] == assignee_id&.to_s && snapshot['team_id'] == team_id&.to_s
 
-    reopening = messages.incoming.find_by(id: snapshot['message_id'], sender_type: 'Contact', private: false)
+    # A resolved conversation loses the IA label. Only a proven inherited
+    # team (never a named assignee) can be released without that marker.
+    unless label_list.include?('crcn_ia_conversando')
+      binding = inbox.agent_bot_inbox
+      return false unless assignee_id.nil? && team_id.present? && binding&.active? &&
+                          binding.agent_bot.name == 'sofia_orquestradora_crcn' &&
+                          binding.should_process_conversation?(self) && !contact.blocked?
+    end
+
+    reopening = messages.incoming.live.find_by(id: snapshot['message_id'], sender_type: 'Contact',
+                                                sender_id: contact_id, private: false)
     reopening.present? && !messages.where(sender_type: 'User').where('created_at >= ?', reopening.created_at).exists?
   end
   private :inherited_sofia_assignment?

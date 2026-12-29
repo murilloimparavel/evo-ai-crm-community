@@ -22,6 +22,50 @@ RSpec.describe 'Verified service handoff', type: :request do
          params: { status: 'open', bot_handoff: true }.merge(target), headers: headers, as: :json
   end
 
+  context 'reopened queue with no IA tag' do
+    let(:team) { Team.create!(name: 'Old support') }
+    let(:bot) { AgentBot.create!(name: 'sofia_orquestradora_crcn', outgoing_url: "http://127.0.0.1:1/api/v1/a2a/#{SecureRandom.uuid}") }
+
+    before do
+      AgentBotInbox.create!(agent_bot: bot, inbox: inbox, status: :active)
+      conversation.update!(status: :resolved, team: team, label_list: [])
+      Message.create!(conversation: conversation, inbox: inbox, sender: contact, message_type: :incoming, content: 'QA')
+      expect(conversation.reload).to have_attributes(status: 'pending', team_id: team.id)
+    end
+
+    it 'accepts a verified previous team without assigning or sending twice' do
+      expect do
+        2.times do
+          handoff(queue_only: true)
+          expect(response).to have_http_status(:ok)
+        end
+      end.not_to change { conversation.messages.outgoing.count }
+      expect(conversation.reload).to be_sofia_queue
+    end
+
+    it 'does not release a new team' do
+      replacement = Team.create!(name: 'New support')
+      conversation.update!(team: replacement)
+      handoff(queue_only: true)
+      expect(response).to have_http_status(:conflict)
+      expect(conversation.reload.team_id).to eq(replacement.id)
+    end
+
+    it 'does not release after a human message' do
+      Message.create!(conversation: conversation, inbox: inbox, sender: agent, message_type: :outgoing, content: 'QA')
+      handoff(queue_only: true)
+      expect(response).to have_http_status(:conflict)
+      expect(conversation.reload.team_id).to eq(team.id)
+    end
+
+    it 'does not release a human marker' do
+      conversation.update!(label_list: ['crcn_humano_atendendo'])
+      handoff(queue_only: true)
+      expect(response).to have_http_status(:conflict)
+      expect(conversation.reload.team_id).to eq(team.id)
+    end
+  end
+
   it 'rejects an unassigned request and a stale destination' do
     handoff({})
     expect(response).to have_http_status(:conflict)

@@ -50,6 +50,7 @@ class AgentBots::ResponseProcessor
     conversation = AgentBots::ConversationFinder.new(@agent_bot, @payload).find_conversation
     return unless conversation
     return if stale_inactivity_response?(conversation)
+    schedule_queue_recovery(artifacts, conversation)
 
     execution_id = inactivity_execution_id
     if execution_id.present?
@@ -89,6 +90,22 @@ class AgentBots::ResponseProcessor
       
       message
     end
+  end
+
+  def schedule_queue_recovery(artifacts, conversation)
+    return unless @agent_bot.name == 'sofia_orquestradora_crcn' && @payload[:event] == 'message_created'
+    return unless artifacts.any? do |a|
+      a.is_a?(Hash) && Array(a['parts']).any? do |part|
+        part.is_a?(Hash) && part['type'] == 'data' && part['data'] == { 'sofia_queue_recovery' => true }
+      end
+    end
+
+    source = @payload[:id] || @payload[:message_id]
+    return if source.blank?
+
+    AgentBots::SofiaQueueRecoveryJob.set(wait: 30.seconds).perform_later(
+      conversation.id, conversation.contact_id, @agent_bot.id, source.to_s
+    )
   end
 
   def extract_artifacts(parsed_response)

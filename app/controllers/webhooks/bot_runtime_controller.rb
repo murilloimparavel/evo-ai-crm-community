@@ -48,7 +48,15 @@ class Webhooks::BotRuntimeController < ActionController::API
       raise StaleHandoff if stale_runtime_reply?(options, bot, conversation)
 
       attributes = (options[:content_attributes] || {}).merge(runtime_delivery_id: delivery_id)
-      AgentBots::MessageCreator.new(bot).create_bot_reply(content, conversation, **options, content_attributes: attributes)
+      message = AgentBots::MessageCreator.new(bot).create_bot_reply(content, conversation, **options, content_attributes: attributes)
+      if message && !options[:force] && params[:sofia_queue_recovery] == true && params[:source_message_ids].present? &&
+         bot.name == 'sofia_orquestradora_crcn'
+        source = conversation.messages.incoming.where(id: params[:source_message_ids]).reorder(created_at: :desc, id: :desc).first!
+        AgentBots::SofiaQueueRecoveryJob.set(wait: 30.seconds).perform_later(
+          conversation.id, conversation.contact_id, bot.id, source.id.to_s
+        )
+      end
+      message
     end
   end
 

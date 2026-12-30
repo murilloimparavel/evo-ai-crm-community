@@ -254,4 +254,58 @@ RSpec.describe 'Verified service handoff', type: :request do
     expect(response).to have_http_status(:conflict)
     expect(conversation.reload).to be_resolved
   end
+  describe 'automatic recovery' do
+    let(:bot) { AgentBot.create!(name: 'sofia_orquestradora_crcn', outgoing_url: "http://127.0.0.1:1/api/v1/a2a/#{SecureRandom.uuid}") }
+    let(:source) { Message.create!(conversation: conversation, inbox: inbox, sender: contact, message_type: :incoming, content: 'humano') }
+    let(:args) { [conversation.id, contact.id, bot.id, source.id.to_s] }
+
+    before do
+      AgentBotInbox.create!(agent_bot: bot, inbox: inbox, status: :active)
+      source
+    end
+
+    it 'queues once without dispatching customer messages' do
+      expect { 2.times { AgentBots::SofiaQueueRecoveryJob.perform_now(*args) } }
+        .not_to change { conversation.messages.outgoing.count }
+      expect(conversation.reload).to be_sofia_queue
+    end
+
+    it 'schedules the durable runtime receipt once under the delivery lock' do
+      controller = Webhooks::BotRuntimeController.new
+      controller.params = ActionController::Parameters.new(
+        runtime_delivery_id: 'test:0', source_message_ids: [source.id.to_s], source_agent_bot_id: bot.id,
+        sofia_queue_recovery: true
+      )
+      job = double
+      expect(AgentBots::SofiaQueueRecoveryJob).to receive(:set).once.and_return(job)
+      expect(job).to receive(:perform_later).with(*args)
+      2.times { controller.send(:create_runtime_reply, bot, conversation, 'synthetic') }
+    end
+
+    it 'preserves human ownership and a later refusal' do
+      conversation.update!(assignee: agent)
+      AgentBots::SofiaQueueRecoveryJob.perform_now(*args)
+      expect(conversation.reload.assignee_id).to eq(agent.id)
+    end
+
+    it 'requires a real artifact rather than a text claim' do
+      processor = AgentBots::ResponseProcessor.new(bot, { event: 'message_created', id: source.id })
+      job = double
+      expect(AgentBots::SofiaQueueRecoveryJob).to receive(:set).once.and_return(job)
+      expect(job).to receive(:perform_later).with(*args)
+      %w[text data].each do |type|
+        parts = [{ 'type' => type, 'data' => { 'sofia_queue_recovery' => true } }]
+        processor.send(:schedule_queue_recovery, [{ 'parts' => parts }], conversation)
+      end
+    end
+
+    it 'abandons superseded requests and closed conversations' do
+      Message.create!(conversation: conversation, inbox: inbox, sender: contact, message_type: :incoming, content: 'desisti')
+      AgentBots::SofiaQueueRecoveryJob.perform_now(*args)
+      expect(conversation.reload).to be_pending
+      conversation.update!(status: :resolved)
+      AgentBots::SofiaQueueRecoveryJob.perform_now(*args)
+      expect(conversation.reload).to be_resolved
+    end
+  end
 end

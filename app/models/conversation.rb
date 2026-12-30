@@ -61,6 +61,7 @@ class Conversation < ApplicationRecord
   validates :contact_id, presence: true
   before_validation :validate_additional_attributes
   before_save :ensure_snooze_until_reset
+  before_save :clear_sofia_queue_review, unless: :pending?
   before_save :clear_sofia_queue_marker, unless: :sofia_queue?
   before_save :clear_sofia_reopen_assignment_snapshot, if: :invalidate_sofia_reopen_snapshot?
   before_create :ensure_display_id
@@ -210,6 +211,11 @@ class Conversation < ApplicationRecord
     open? && assignee_id.nil? && team_id.nil? && additional_attributes&.key?('sofia_queue_since')
   end
 
+  def clear_sofia_queue_review
+    self.additional_attributes = additional_attributes.except('sofia_queue_review_since') if additional_attributes&.key?('sofia_queue_review_since')
+  end
+  private :clear_sofia_queue_review
+
   def clear_sofia_queue_marker
     self.additional_attributes = additional_attributes.except('sofia_queue_since') if additional_attributes&.key?('sofia_queue_since')
   end
@@ -250,15 +256,23 @@ class Conversation < ApplicationRecord
 
   # Opens the shared human queue without assigning the conversation. The row
   # lock makes the ownership check atomic with the status and label update.
-  def queue_handoff!
+  def queue_handoff!(expected_contact_id: nil)
     changed = false
     with_lock do
+      next false if !expected_contact_id.nil? && expected_contact_id != contact_id.to_s
       next false unless pending? || open?
 
       attributes = additional_attributes || {}
       snapshot = attributes['sofia_reopen_assignment_snapshot']
       assigned = assignee_id.present? || team_id.present?
-      next false if assigned && !inherited_sofia_assignment?(snapshot)
+      if assigned && !inherited_sofia_assignment?(snapshot)
+        if pending? && inbox.agent_bot_inbox&.agent_bot&.name == 'sofia_orquestradora_crcn' &&
+           !attributes.key?('sofia_queue_review_since')
+          update!(additional_attributes: attributes.merge('sofia_queue_review_since' => Time.current.to_i))
+          Rails.logger.warn({ event: 'sofia.queue_review_required', conversation_id: id }.to_json)
+        end
+        next false
+      end
 
       labels = Array(label_list).map(&:to_s)
       target_labels = handoff_labels('crcn_humano_atendendo', labels)

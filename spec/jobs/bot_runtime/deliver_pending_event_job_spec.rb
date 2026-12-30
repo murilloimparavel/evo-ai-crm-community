@@ -221,6 +221,8 @@ RSpec.describe BotRuntime::DeliverPendingEventJob, type: :job do
   end
   describe 'resolution evidence' do
     it 'uses only a newer live customer input on a pending conversation' do
+      allow(assignment).to receive(:agent_bot).and_return(bot)
+      allow(bot).to receive(:name).and_return('sofia_orquestradora_crcn')
       resolved = Time.at(1_800_000_000)
       events = double('reporting events')
       allow(conversation).to receive_messages(pending?: true, reporting_events: events)
@@ -232,6 +234,7 @@ RSpec.describe BotRuntime::DeliverPendingEventJob, type: :job do
       job.perform('delivery-1')
       allow(message).to receive(:created_at).and_return(resolved)
       expect(job.send(:resolution_boundary, message)).to be_nil
+      expect(job.send(:eligibility_block_reason, delivery, message)).to eq('before_last_resolution')
       allow(message).to receive_messages(created_at: resolved + 2, live?: false)
       expect(job.send(:resolution_boundary, message)).to be_nil
     end

@@ -22,6 +22,35 @@ RSpec.describe 'Verified service handoff', type: :request do
          params: { status: 'open', bot_handoff: true }.merge(target), headers: headers, as: :json
   end
 
+  it 'rejects a stale contact binding without opening a queue or changing ownership' do
+    handoff(queue_only: true, expected_contact_id: SecureRandom.uuid)
+    expect(response).to have_http_status(:conflict)
+    expect(conversation.reload).to be_pending
+    expect(conversation.additional_attributes).not_to have_key('sofia_queue_since')
+    expect(conversation.messages.outgoing).to be_empty
+  end
+
+  context 'late historical messages' do
+    let(:bot) { AgentBot.create!(name: 'sofia_orquestradora_crcn', outgoing_url: "http://127.0.0.1:1/api/v1/a2a/#{SecureRandom.uuid}") }
+
+    before do
+      AgentBotInbox.create!(agent_bot: bot, inbox: inbox, status: :active)
+      conversation.update!(status: :resolved)
+      ReportingEvent.create!(conversation: conversation, name: 'conversation_resolved', value: 1, event_end_time: 2.days.ago)
+    end
+
+    it 'retains old messages without reopening or journaling and allows a new turn' do
+      old = Message.create!(conversation: conversation, inbox: inbox, sender: contact, message_type: :incoming,
+                            content: 'old', created_at: 6.days.ago)
+      expect(old.reload).to be_imported
+      expect(conversation.reload).to be_resolved
+      expect(BotRuntime::MessageEvent.exists?(message_id: old.id)).to be(false)
+      fresh = Message.create!(conversation: conversation, inbox: inbox, sender: contact, message_type: :incoming, content: 'fresh')
+      expect(fresh.reload).to be_live
+      expect(conversation.reload).to be_pending
+    end
+  end
+
   context 'reopened queue with no IA tag' do
     let(:team) { Team.create!(name: 'Old support') }
     let(:bot) { AgentBot.create!(name: 'sofia_orquestradora_crcn', outgoing_url: "http://127.0.0.1:1/api/v1/a2a/#{SecureRandom.uuid}") }
@@ -49,6 +78,11 @@ RSpec.describe 'Verified service handoff', type: :request do
       handoff(queue_only: true)
       expect(response).to have_http_status(:conflict)
       expect(conversation.reload.team_id).to eq(replacement.id)
+      review = conversation.additional_attributes.fetch('sofia_queue_review_since')
+      handoff(queue_only: true)
+      expect(conversation.reload.additional_attributes['sofia_queue_review_since']).to eq(review)
+      conversation.update!(status: :resolved)
+      expect(conversation.reload.additional_attributes).not_to have_key('sofia_queue_review_since')
     end
 
     it 'does not release after a human message' do

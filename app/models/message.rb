@@ -138,9 +138,10 @@ class Message < ApplicationRecord
   has_one :csat_survey_response, dependent: :destroy_async
   has_many :notifications, as: :primary_actor, dependent: :destroy_async
 
+  before_create :classify_late_sofia_input
   after_create :journal_bot_runtime_event, unless: :imported?
   after_create_commit :execute_after_create_commit_callbacks, unless: :imported?
-  after_create :invalidate_followup_cycle, unless: :stays_bridge_import?
+  after_create :invalidate_followup_cycle, unless: -> { stays_bridge_import? || @late_sofia_input }
   after_update :invalidate_followup_content, unless: :stays_bridge_import?
   after_create_commit -> { PipelineClassification::ModelHooks.message_created(self) }, unless: :stays_bridge_import?
   after_update_commit -> { PipelineClassification::ModelHooks.message_updated(self) }, unless: :stays_bridge_import?
@@ -365,6 +366,18 @@ class Message < ApplicationRecord
   end
 
   # Capture within the message transaction; eligibility remains in the listener.
+  # Provider backfills can arrive days after the customer turn was closed.
+  # Preserve the row, but never let that old input reopen or dispatch a turn.
+  def classify_late_sofia_input
+    return unless live? && incoming? && !private? && sender_type == 'Contact' && created_at
+    return unless inbox&.agent_bot_inbox&.agent_bot&.name == 'sofia_orquestradora_crcn'
+    return unless conversation.reporting_events.where(name: 'conversation_resolved')
+                              .where('event_end_time >= ?', created_at).exists?
+
+    @late_sofia_input = true
+    self.source = :imported
+  end
+
   def journal_bot_runtime_event
     return unless incoming? && BotRuntime::Config.enabled? && inbox&.active_bot?
     # Moderation has external effects and needs its own idempotent event journal;

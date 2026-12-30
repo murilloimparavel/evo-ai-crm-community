@@ -134,6 +134,12 @@ module BotRuntime
       assigned_ids << assignment.facebook_comment_agent_bot_id if message.conversation.post_conversation?
       return 'bot_assignment_changed' unless assigned_ids.compact.map(&:to_s).include?(delivery.agent_bot_id.to_s)
 
+      if message.conversation.pending? && message.live? && message.sender_type == 'Contact' &&
+         assignment.agent_bot&.name == 'sofia_orquestradora_crcn'
+        resolved = message.conversation.reporting_events.where(name: 'conversation_resolved').maximum(:event_end_time)
+        return 'before_last_resolution' if resolved && message.created_at <= resolved
+      end
+
       return delivery.skipped_reason if delivery.skipped_reason&.start_with?('conversation_gate:')
 
       reason = assignment.processing_block_reason(message.conversation)

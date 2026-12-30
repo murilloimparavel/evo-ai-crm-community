@@ -367,7 +367,7 @@ class Api::V1::ConversationsController < Api::V1::BaseController
   def toggle_status
     # FIXME: move this logic into a service object
     if service_authenticated? && params[:bot_handoff] == true && params[:queue_only] == true && params[:status] == 'open'
-      return render json: { code: 'ERR_HANDOFF_DESTINATION' }, status: :conflict unless @conversation.queue_handoff!
+      return render json: { code: 'ERR_HANDOFF_DESTINATION' }, status: :conflict unless @conversation.queue_handoff!(expected_contact_id: params[:expected_contact_id])
 
       return render json: { code: 'ERR_HANDOFF_DESTINATION' }, status: :conflict unless @conversation.reload.sofia_queue?
 

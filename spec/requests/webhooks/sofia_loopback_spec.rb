@@ -136,6 +136,11 @@ RSpec.describe 'Sofia HTTP loopback', type: :request do
     callback([current.id], 200)
   end
 
+  it 'checks the current conversation and contact before a scoped queue handoff' do
+    transfer_twice(:queue)
+    expect(conversation.reload).to be_sofia_queue
+  end
+
   def transfer_twice(target)
     python = ENV.fetch('SOFIA_QA_PYTHON')
     processor = ENV.fetch('SOFIA_QA_PROCESSOR')
@@ -156,18 +161,24 @@ RSpec.describe 'Sofia HTTP loopback', type: :request do
       ctx = SimpleNamespace(state={"evoai_crm_data": {"conversation_id": sys.argv[1]}})
       from src.services.adk.tool_builder import ToolBuilder
       tools = ToolBuilder().build_tools({"_runtime_agent_name": "subagent_posvenda_crcn", "transfer_to_human": True, "transfer_rules": rules})
+      if sys.argv[4] == "queue":
+          from src.services.adk.sofia_turn import scope_queue
+          root = SimpleNamespace(tools=tools, sub_agents=[])
+          meta = {"evoai_crm_data":{"conversation":{"id":sys.argv[1]},"contact":{"id":sys.argv[5]}}}
+          assert scope_queue(root, meta, sys.argv[1], sys.argv[5])
+          tools = root.tools
       tool = next(t for t in tools if t.name=="transfer_to_human") if sys.argv[4]=="queue" else create_transfer_to_human_tool(rules)
       for _ in range(2):
           result = asyncio.run(tool.func(
-              tool_context=ctx, assignee_id=sys.argv[2], reason="Conferência de pagamento"
+              tool_context=ctx, reason="Conferência de pagamento", **({} if sys.argv[4]=="queue" else {"assignee_id":sys.argv[2]})
           ))
           assert result.get("terminal_handoff") and result["status"] == "success"
     PY
     pid = Process.spawn({ 'EVO_AI_CRM_URL' => @url, 'EVOAI_CRM_API_TOKEN' => token,
                           'POSTGRES_CONNECTION_STRING' => 'postgresql://test@127.0.0.1:1/test', 'NO_PROXY' => '127.0.0.1', 'PYTHONPATH' => processor },
-                        python, '-c', script, conversation.id, agent.id, (target == :agent ? '' : team.id), target.to_s, chdir: processor, out: File::NULL)
+                        python, '-c', script, conversation.id, agent.id, (target == :agent ? '' : team.id), target.to_s, contact.id, chdir: processor, out: File::NULL)
     base = "/api/v1/conversations/#{conversation.id}"
-    actions = target == :queue ? [nil, 'toggle_status', nil, 'toggle_status'] : [nil, 'assignments', 'toggle_status', nil]
+    actions = target == :queue ? [nil, 'toggle_status', nil] : [nil, 'assignments', 'toggle_status', nil]
     actions.each do |action|
       path = action ? "#{base}/#{action}" : base
       exchange(path, action ? 'POST' : 'GET') do |payload, headers|

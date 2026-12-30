@@ -2,6 +2,9 @@
 
 module BotRuntime
   class DeliverPendingEventJob < ApplicationJob
+    # ProcessMessageEventJob creates the delivery inside the journal lock.
+    # A worker on another connection cannot see it until the commit.
+    self.enqueue_after_transaction_commit = true
     queue_as :bot_runtime
     LEASE_DURATION = 10.minutes
     TURN_BLOCK_LIMIT = 5

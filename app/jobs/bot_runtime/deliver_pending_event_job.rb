@@ -98,6 +98,8 @@ module BotRuntime
 
     # A lost HTTP response is not proof that the runtime rejected the turn.
     def send_to_runtime(delivery, token, event)
+      boundary = resolution_boundary(delivery.message)
+      event = event.merge(resolution: boundary) if boundary
       previous = delivery.skipped_reason
       return false unless record_route(delivery, token, 'runtime_in_flight')
 
@@ -107,6 +109,17 @@ module BotRuntime
       # An open breaker never attempted HTTP. Preserve any *earlier* uncertainty.
       record_route(delivery, token, previous)
       raise
+    end
+
+    # Only persisted CRM timestamps can separate a new live turn from quarantine.
+    # A retry of a message created before the last resolution cannot cross it.
+    def resolution_boundary(message)
+      return unless message.live? && message.sender_type == 'Contact' && message.conversation.pending?
+
+      resolved = message.conversation.reporting_events.where(name: 'conversation_resolved').maximum(:event_end_time)
+      return unless resolved && resolved < message.created_at
+
+      { resolved_ms: (resolved.to_r * 1000).floor, received_ms: (message.created_at.to_r * 1000).floor }
     end
 
     def eligibility_block_reason(delivery, message)

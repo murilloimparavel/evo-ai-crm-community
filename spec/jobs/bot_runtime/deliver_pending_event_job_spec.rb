@@ -17,8 +17,8 @@ RSpec.describe BotRuntime::DeliverPendingEventJob, type: :job do
                                           agent_bot_id: 'bot-1', message_content: '20/11 a 23/11', message: message,
                                           agent_bot: bot, lease_token: 'lease-1', skipped_at: nil)
   end
-  let(:message) { instance_double(Message, conversation: conversation, incoming?: true, private?: false, content_attributes: {}) }
-  let(:conversation) { instance_double(Conversation, inbox: inbox, post_conversation?: false) }
+  let(:message) { instance_double(Message, live?: true, sender_type: 'Contact', conversation: conversation, incoming?: true, private?: false, content_attributes: {}) }
+  let(:conversation) { instance_double(Conversation, pending?: false, inbox: inbox, post_conversation?: false) }
   let(:inbox) { instance_double(Inbox, agent_bot_inbox: assignment) }
   let(:assignment) { instance_double(AgentBotInbox, active?: true, agent_bot_id: 'bot-1', processing_block_reason: nil) }
   let(:bot) { instance_double(AgentBot) }
@@ -218,5 +218,22 @@ RSpec.describe BotRuntime::DeliverPendingEventJob, type: :job do
     allow(delivery).to receive(:lease_token).and_return('newer-lease')
     expect(Rails.logger).not_to receive(:warn)
     job.perform('delivery-1')
+  end
+  describe 'resolution evidence' do
+    it 'uses only a newer live customer input on a pending conversation' do
+      resolved = Time.at(1_800_000_000)
+      events = double('reporting events')
+      allow(conversation).to receive_messages(pending?: true, reporting_events: events)
+      allow(events).to receive(:where).with(name: 'conversation_resolved').and_return(events)
+      allow(events).to receive(:maximum).with(:event_end_time).and_return(resolved)
+      allow(message).to receive(:created_at).and_return(resolved + 2)
+      boundary = { resolved_ms: 1_800_000_000_000, received_ms: 1_800_000_002_000 }
+      expect(client).to receive(:send_event).once.with(result.event.merge(resolution: boundary))
+      job.perform('delivery-1')
+      allow(message).to receive(:created_at).and_return(resolved)
+      expect(job.send(:resolution_boundary, message)).to be_nil
+      allow(message).to receive_messages(created_at: resolved + 2, live?: false)
+      expect(job.send(:resolution_boundary, message)).to be_nil
+    end
   end
 end

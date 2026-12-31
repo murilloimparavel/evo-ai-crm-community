@@ -87,7 +87,7 @@ module AgentBots
     def message_event_payload(message)
       human_agent_reply = !message.incoming? && message.sender_type == 'User'
       content = extract_message_content(message)
-      content = "[Mensagem do atendente humano] #{content}" if human_agent_reply
+      content = "#{human_message_prefix(message)} #{content}" if human_agent_reply
 
       {
         author: message_author(message, human_agent_reply),
@@ -97,6 +97,14 @@ module AgentBots
         user_id: @conversation.contact_id.to_s,
         invocation_id: "crm-message-#{message.id}"
       }
+    end
+
+    # Preserve sender attribution. A template inviting a reply is not a handoff.
+    def human_message_prefix(message)
+      template = message.additional_attributes&.fetch('template_params', nil)
+      return '[Modelo de continuidade de pré-reserva]' if template.is_a?(Hash) && template['name'] == 'continuidade_prereserva_plataforma'
+
+      '[Mensagem do atendente humano]'
     end
 
     def message_author(message, human_agent_reply)

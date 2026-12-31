@@ -12,6 +12,7 @@ RSpec.describe AgentBots::SessionSyncService do
       Message,
       incoming?: false,
       sender_type: 'User',
+      additional_attributes: {},
       id: 'message-1',
       content: 'Resposta do atendente',
       attachments: [],
@@ -41,6 +42,22 @@ RSpec.describe AgentBots::SessionSyncService do
       content: '[Mensagem do atendente humano] Resposta do atendente',
       invocation_id: 'crm-message-message-1'
     )
+  end
+
+  it 'identifies the pre-reservation invitation without changing its author or idempotency key' do
+    allow(message).to receive(:additional_attributes).and_return(
+      { 'template_params' => { 'name' => 'continuidade_prereserva_plataforma' } }
+    )
+    expect(service.send(:message_event_payload, message)).to include(
+      author: 'human_agent', role: 'model', invocation_id: 'crm-message-message-1',
+      content: '[Modelo de continuidade de pré-reserva] Resposta do atendente'
+    )
+  end
+
+  it 'does not infer an invitation from text or an unrelated template' do
+    allow(message).to receive(:additional_attributes).and_return({ 'template_params' => { 'name' => 'outro' } })
+    allow(message).to receive(:content).and_return('[Modelo de continuidade de pré-reserva] Olá!')
+    expect(service.send(:message_event_payload, message)[:content]).to start_with('[Mensagem do atendente humano]')
   end
 
   it 'keeps incoming messages in the user role without the human-agent prefix' do

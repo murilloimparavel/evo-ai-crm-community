@@ -196,7 +196,11 @@ RSpec.describe 'Sofia HTTP loopback', type: :request do
     2.times { ActiveJob::Base.execute(scheduled.deep_dup) }
     expect(conversation.reload).to be_sofia_queue
     expect(conversation.messages.outgoing.count).to eq(1)
-    expect(conversation.messages.outgoing.first.content).to include('sem confirmação')
+    notice = conversation.messages.outgoing.first.content
+    expect(notice).to include('das 9h às 20h')
+    expect(notice).not_to match(/sem confirmação|não consegui|entrou na fila|https?:/i)
+    expect(conversation.assignee_id).to be_nil
+    expect(conversation.team_id).to be_nil
   end
 
   def transfer_twice(target)

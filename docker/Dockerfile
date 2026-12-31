@@ -143,7 +143,10 @@ RUN apk upgrade --no-cache && apk add --no-cache \
 COPY --from=node /usr/local/bin/node /usr/local/bin/
 COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
 
+# Ruby ships a separate bundled debugger even when Bundler excludes development.
 RUN if [ "$RAILS_ENV" = "production" ]; then \
+  gem uninstall debug --install-dir "$(ruby -e 'print Gem.default_dir')" --version '< 1.11.2' --all --ignore-dependencies --executables && \
+  ruby -e 'abort "obsolete bundled debugger" if Gem::Specification.find_all_by_name("debug", "< 1.11.2").any?' && \
   rm -rf /usr/local/lib/node_modules /usr/local/bin/node; \
   else \
     apk add --no-cache curl \

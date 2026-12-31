@@ -239,7 +239,7 @@ group :development, :test do
   gem 'bundle-audit', require: false
   gem 'byebug', platform: :mri, require: false
   gem 'climate_control'
-  gem 'debug', '~> 1.8', require: false
+  gem 'debug', '~> 1.11.2', require: false
   gem 'factory_bot_rails', '>= 6.4.3'
   gem 'listen'
   gem 'mock_redis'

@@ -40,8 +40,8 @@ RSpec.describe 'Sofia HTTP loopback', type: :request do
     msg
   end
 
-  def exchange(expected_path, method = 'POST')
-    Timeout.timeout(35) do
+  def exchange(expected_path, method = 'POST', timeout: 35)
+    Timeout.timeout(timeout) do
       socket = @server.accept
       begin
         expect(socket.gets.split.first(2)).to eq([method, expected_path])
@@ -139,6 +139,64 @@ RSpec.describe 'Sofia HTTP loopback', type: :request do
   it 'checks the current conversation and contact before a scoped queue handoff' do
     transfer_twice(:queue)
     expect(conversation.reload).to be_sofia_queue
+  end
+
+  it 'recovers a prolonged CRM outage using the same receipt without replaying the model' do
+    bot.update!(name: 'sofia_orquestradora_crcn')
+    incoming = deliver('Quero falar com um atendente humano agora.')
+    processor = ENV.fetch('SOFIA_QA_PROCESSOR')
+    exchange('/ai') do |request, _|
+      Tempfile.create do |output|
+        pid = Process.spawn({ 'EVO_AI_CRM_URL' => @url, 'EVOAI_CRM_API_TOKEN' => SecureRandom.hex(32),
+                              'POSTGRES_CONNECTION_STRING' => 'postgresql://test@127.0.0.1:1/test',
+                              'NO_PROXY' => '127.0.0.1', 'PYTHONPATH' => processor },
+                            ENV.fetch('SOFIA_QA_PYTHON'), 'tests/sofia_loopback_processor.py',
+                            conversation.id, contact.id, request.dig('params', 'message', 'parts', 0, 'text'),
+                            output.path, chdir: processor, out: File::NULL)
+        2.times { exchange("/api/v1/conversations/#{conversation.id}", 'GET') { [503, '{}'] } }
+        expect(Process.wait2(pid).last).to be_success
+        [200, { jsonrpc: '2.0', id: request['id'], result: { artifacts: JSON.parse(output.read) } }.to_json]
+      end
+    end
+
+    path = "/webhooks/bot_runtime/postback/#{conversation.display_id}"
+    receipts = []
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    6.times do
+      exchange(path, timeout: 55) do |payload, _|
+        expect(payload['sofia_queue_recovery']).to be(true)
+        expect(payload['force']).not_to be(true)
+        receipts << payload.fetch('runtime_delivery_id')
+        [503, '{}']
+      end
+    end
+    expect(conversation.messages.outgoing).to be_empty
+    job = AgentBots::SofiaQueueRecoveryJob
+    adapter = job.queue_adapter
+    expect(adapter).to be_a(ActiveJob::QueueAdapters::TestAdapter)
+    received_at = nil
+    2.times do |i|
+      exchange(path, timeout: 55) do |payload, headers|
+        received_at ||= Time.current
+        receipts << payload.fetch('runtime_delivery_id')
+        expect(payload['source_message_ids']).to eq([incoming.id])
+        post path, params: payload, headers: { 'X-Bot-Runtime-Secret' => headers.fetch('x-bot-runtime-secret') }, as: :json
+        expect(response.status).to eq(200)
+        i.zero? ? [503, '{}'] : [200, response.body]
+      end
+    end
+    expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be >= 60
+    expect(receipts.uniq.size).to eq(1)
+    jobs = adapter.enqueued_jobs.select { |entry| entry[:job] == job && entry[:args].first == conversation.id }
+    expect(jobs.size).to eq(1)
+    scheduled = jobs.first
+    expect(scheduled[:args]).to eq([conversation.id, contact.id, bot.id, incoming.id.to_s])
+    expect(scheduled[:at]).to be_within(3).of(received_at.to_f + 30)
+    expect(conversation.reload).to be_pending
+    2.times { ActiveJob::Base.execute(scheduled.deep_dup) }
+    expect(conversation.reload).to be_sofia_queue
+    expect(conversation.messages.outgoing.count).to eq(1)
+    expect(conversation.messages.outgoing.first.content).to include('sem confirmação')
   end
 
   def transfer_twice(target)

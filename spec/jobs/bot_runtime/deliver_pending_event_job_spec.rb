@@ -232,6 +232,12 @@ RSpec.describe BotRuntime::DeliverPendingEventJob, type: :job do
       boundary = { resolved_ms: 1_800_000_000_000, received_ms: 1_800_000_002_000 }
       expect(client).to receive(:send_event).once.with(result.event.merge(resolution: boundary))
       job.perform('delivery-1')
+      allow(events).to receive(:maximum).with(:event_end_time).and_return(nil)
+      expect(job.send(:resolution_boundary, message)).to eq(resolved_ms: 0, received_ms: boundary[:received_ms])
+      allow(bot).to receive(:name).and_return('other')
+      expect(job.send(:resolution_boundary, message)).to be_nil
+      allow(bot).to receive(:name).and_return('sofia_orquestradora_crcn')
+      allow(events).to receive(:maximum).with(:event_end_time).and_return(resolved)
       allow(message).to receive(:created_at).and_return(resolved)
       expect(job.send(:resolution_boundary, message)).to be_nil
       expect(job.send(:eligibility_block_reason, delivery, message)).to eq('before_last_resolution')

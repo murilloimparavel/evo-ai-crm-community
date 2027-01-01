@@ -141,6 +141,70 @@ RSpec.describe 'Sofia HTTP loopback', type: :request do
     expect(conversation.reload).to be_sofia_queue
   end
 
+  it 'P0 isolates a new live input from a quarantine without a prior resolution' do
+    raise 'isolated Redis required' unless ENV.fetch('REDIS_URL').match?(%r{\Aredis://127\.0\.0\.1:\d+/0\z})
+
+    bot.update!(name: 'sofia_orquestradora_crcn')
+    redis = Redis.new(url: ENV.fetch('REDIS_URL'))
+    cid = Digest::SHA256.digest(conversation.contact_id.to_s).unpack1('Q>') & 0x7FFFFFFFFFFFFFFF
+    key = "bot_runtime:durable:v2:#{cid}:#{conversation.display_id}"
+    quarantine = 'bot_runtime:durable:v2:quarantine'
+    score = 1.minute.ago.to_i * 1000
+    frozen = { key: key, quarantine_reason: 'processor_outcome_unknown',
+               events: [{ message_id: SecureRandom.uuid, message_content: 'historical' }.to_json] }.to_json
+    raise 'fixture collision' unless redis.set(key, frozen, nx: true)
+
+    begin
+      redis.zadd(quarantine, score, key)
+      incoming = deliver('Dúvida nova')
+      ai('Resposta atual') { |text| expect(text).to eq('Dúvida nova') }
+      callback([incoming.id], 200)
+      expect(conversation.messages.outgoing.pluck(:content)).to eq(['Resposta atual'])
+      expect(redis.get(key)).to eq(frozen)
+      expect(redis.zscore(quarantine, key)).to eq(score)
+    ensure
+      redis.zrem(quarantine, key)
+      redis.del(key, "#{key}:current", "#{key}:live")
+      redis.close
+    end
+  end
+
+  it 'P0 resumes only the final notice after both processor and CRM outages' do
+    bot.update!(name: 'sofia_orquestradora_crcn')
+    incoming = deliver('Preciso de ajuda com a hospedagem')
+    batches = []
+    (6 * (ENV.fetch('AI_CALL_MAX_RETRIES', '2').to_i + 1)).times do
+      exchange('/ai', timeout: 45) do |payload, _|
+        batches << payload.fetch('params').fetch('message').fetch('messageId')
+        [503, { error: { message: 'Session is being processed; retry later' } }.to_json]
+      end
+    end
+    expect(batches.uniq.length).to eq(1)
+    path = "/webhooks/bot_runtime/postback/#{conversation.display_id}"
+    receipts = []
+    4.times do |attempt|
+      exchange(path) do |payload, headers|
+        receipts << payload.fetch('runtime_delivery_id')
+        expect(payload['source_message_ids']).to eq([incoming.id])
+        expect(payload['sofia_queue_recovery']).to be(true)
+        expect(payload['force']).not_to be(true)
+        next [503, '{}'] if attempt < 2
+
+        post path, params: payload, headers: { 'X-Bot-Runtime-Secret' => headers.fetch('x-bot-runtime-secret') }, as: :json
+        expect(response.status).to eq(200)
+        attempt == 2 ? [503, '{}'] : [200, response.body]
+      end
+    end
+    expect(receipts.uniq.size).to eq(1)
+    expect(receipts.first).to start_with('notice:debounce:')
+    job = AgentBots::SofiaQueueRecoveryJob
+    jobs = job.queue_adapter.enqueued_jobs.select { |j| j[:job] == job && j[:args].first == conversation.id }
+    expect(jobs.size).to eq(1)
+    2.times { ActiveJob::Base.execute(jobs.first.deep_dup) }
+    expect(conversation.reload).to be_sofia_queue
+    expect(conversation.messages.outgoing.count).to eq(1)
+  end
+
   it 'recovers a prolonged CRM outage using the same receipt without replaying the model' do
     bot.update!(name: 'sofia_orquestradora_crcn')
     incoming = deliver('Quero falar com um atendente humano agora.')

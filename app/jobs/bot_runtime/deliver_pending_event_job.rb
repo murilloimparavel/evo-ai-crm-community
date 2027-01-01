@@ -117,7 +117,13 @@ module BotRuntime
       return unless message.live? && message.sender_type == 'Contact' && message.conversation.pending?
 
       resolved = message.conversation.reporting_events.where(name: 'conversation_resolved').maximum(:event_end_time)
-      return unless resolved && resolved < message.created_at
+      # Use the stored inbound clock even when nobody closed the conversation.
+      return if resolved && resolved >= message.created_at
+      if resolved.nil?
+        return unless message.conversation.inbox.agent_bot_inbox&.agent_bot&.name == 'sofia_orquestradora_crcn'
+
+        return { resolved_ms: 0, received_ms: (message.created_at.to_r * 1000).floor }
+      end
 
       { resolved_ms: (resolved.to_r * 1000).floor, received_ms: (message.created_at.to_r * 1000).floor }
     end

@@ -174,6 +174,15 @@ class Api::V1::PipelineItemsController < Api::V1::BaseController
       ApiErrorCodes::VALIDATION_ERROR,
       e.message
     )
+  rescue ActiveRecord::RecordNotUnique
+    # The preflight duplicate check above can race with another request. The
+    # partial unique indexes remain the source of truth, but surface their race
+    # as the same business-rule response instead of an unhandled HTTP 500.
+    error_response(
+      ApiErrorCodes::BUSINESS_RULE_VIOLATION,
+      'Item already has an active journey in this pipeline',
+      status: :unprocessable_entity
+    )
   rescue ActiveRecord::RecordNotFound
     error_response(
       ApiErrorCodes::RESOURCE_NOT_FOUND,
@@ -491,9 +500,7 @@ class Api::V1::PipelineItemsController < Api::V1::BaseController
   # Preserve the existing permission-scoped query and response/error flow during the OFF rollout.
   def available_conversations # rubocop:disable Metrics/MethodLength
     # Get conversation IDs that are already in THIS specific pipeline
-    conversation_ids_in_pipeline = @pipeline.pipeline_items
-                                            .where.not(conversation_id: nil)
-                                            .pluck(:conversation_id)
+    conversation_ids_in_pipeline = @pipeline.pipeline_items.active.where.not(conversation_id: nil).pluck(:conversation_id)
 
     current_conversations = Conversations::PermissionFilterService.new(Conversation.all, current_user).perform
                                                                   .joins(:contact, :inbox)
@@ -521,7 +528,7 @@ class Api::V1::PipelineItemsController < Api::V1::BaseController
 
   def available_contacts
     # Get contacts that are NOT already in THIS specific pipeline
-    contacts_in_current_pipeline = @pipeline.pipeline_items.where.not(contact_id: nil).select(:contact_id)
+    contacts_in_current_pipeline = @pipeline.pipeline_items.active.where.not(contact_id: nil).select(:contact_id)
 
     current_contacts = Contact.non_groups
                               .includes(avatar_attachment: :blob)
@@ -538,8 +545,6 @@ class Api::V1::PipelineItemsController < Api::V1::BaseController
         search_term, search_term, search_term, search_term
       )
     end
-
-    Rails.logger.info "Current contacts: #{current_contacts.inspect}"
 
     success_response(
       data: ContactSerializer.serialize_collection(current_contacts),

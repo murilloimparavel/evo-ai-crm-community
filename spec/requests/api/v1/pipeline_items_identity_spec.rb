@@ -67,6 +67,39 @@ RSpec.describe 'Pipeline item identity on writes', type: :request do
     expect(unrelated_card.pipeline_id).to eq(pipeline.id)
   end
 
+  describe 'available items for pipeline creation' do
+    it 'makes a contact available again after its previous item is completed' do
+      completed_contact = Contact.create!(name: 'Completed lead')
+      active_contact = Contact.create!(name: 'Active lead')
+      PipelineItem.create!(pipeline: pipeline, pipeline_stage: source_stage, contact: completed_contact,
+                           completed_at: 1.day.ago)
+      PipelineItem.create!(pipeline: pipeline, pipeline_stage: source_stage, contact: active_contact)
+
+      get "/api/v1/pipelines/#{pipeline.id}/pipeline_items/available_contacts", as: :json
+
+      expect(response).to have_http_status(:ok)
+      available_ids = response.parsed_body.fetch('data').map { |item| item.fetch('id').to_s }
+      expect(available_ids).to include(completed_contact.id)
+      expect(available_ids).not_to include(active_contact.id)
+    end
+
+    it 'makes a conversation available again after its previous item is completed' do
+      completed_conversation = build_conversation
+      active_conversation = build_conversation
+      PipelineItem.create!(pipeline: pipeline, pipeline_stage: source_stage, conversation: completed_conversation,
+                           completed_at: 1.day.ago)
+      PipelineItem.create!(pipeline: pipeline, pipeline_stage: source_stage, conversation: active_conversation)
+      InboxMember.create!(user: user, inbox: inbox)
+
+      get "/api/v1/pipelines/#{pipeline.id}/pipeline_items/available_conversations", as: :json
+
+      expect(response).to have_http_status(:ok)
+      available_ids = response.parsed_body.fetch('data').map { |item| item.fetch('id').to_s }
+      expect(available_ids).to include(completed_conversation.id)
+      expect(available_ids).not_to include(active_conversation.id)
+    end
+  end
+
   describe 'legacy conversation aliases for card writes' do
     it 'identifies a missing card with a structured recovery reason' do
       conversation = build_conversation
@@ -290,6 +323,19 @@ RSpec.describe 'Pipeline item identity on writes', type: :request do
   end
 
   describe 'conversation create and relocate endpoints' do
+    it 'returns a business-rule error when concurrent creation hits the active-item unique index' do
+      conversation = build_conversation
+      # rubocop:disable RSpec/AnyInstance
+      allow_any_instance_of(PipelineItem).to receive(:save).and_raise(ActiveRecord::RecordNotUnique)
+      # rubocop:enable RSpec/AnyInstance
+
+      expect { create_card(conversation.id) }.not_to change(PipelineItem, :count)
+
+      expect(response).to have_http_status(:unprocessable_entity)
+      expect(response.parsed_body.dig('error', 'code')).to eq(ApiErrorCodes::BUSINESS_RULE_VIOLATION)
+      expect(response.parsed_body.dig('error', 'message')).to include('already has an active journey')
+    end
+
     invalid_identifiers = %w[2garbage 2a000000-0000-4000-8000-000000009999 2147483648]
     [:create_card, :relocate].each do |write|
       it "#{write} resolves the UUID before considering any numeric namespace" do
